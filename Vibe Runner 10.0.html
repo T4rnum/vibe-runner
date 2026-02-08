@@ -307,7 +307,7 @@ const TRACKS = [
         style: "acid", palette: ['#010', '#0f0', '#ff0']
     },
     {
-        id: 5, name: "НЕЙРОСЕТЬ", bpm: 172, len: 2100, color: "#ff00ff", icon: "🧠",
+        id: 5, name: "НЕЙРОСЕТЬ", bpm: 172, len: 2048, color: "#ff00ff", icon: "🧠",
         desc: "Высокоскоростная DnB нейрообработка. Прогрессивная структура (3 мин).",
         style: "neural", palette: ['#202', '#f0f', '#0ff']
     },
@@ -335,6 +335,7 @@ let masterGain, filterBus, delayNode, compressor;
 let schedulerTimer;
 let nextNoteTime = 0;
 let beatCount = 0;
+let trackLoopCount = 0;
 let currentTrackId = -1; // -1 = None
 let isPlaying = false;
 let isPreviewing = false;
@@ -342,6 +343,9 @@ let previewTimer = null;
 
 // Audio State
 let env = { kick: 0, bass: 0, mid: 0, high: 0 };
+let sustainedBass = 0; // Smoothed bass for continuous effects
+let bassEndTime = 0; // To track duration of bass notes
+let bassIntervals = []; // Array of {start, end} for precise bass tracking
 let frame = 0;
 
 // UI State
@@ -590,7 +594,7 @@ function playKick(t, heavy=false) {
     env.kick = 1.0;
 }
 
-function playPad(t, freq, dur, type='triangle', vol=0.1) {
+function playPad(t, freq, dur, type='triangle', vol=0.1, triggerEffects=false) {
     dur = dur / playbackRate;
     const o = audioCtx.createOscillator(); o.type = type; o.frequency.value = freq;
     const g = audioCtx.createGain();
@@ -602,9 +606,18 @@ function playPad(t, freq, dur, type='triangle', vol=0.1) {
     o.start(t); o.stop(t+dur+0.1);
     trackAudioNode(o); // Track for cleanup
     env.mid = 0.5;
+
+    // Track bass duration for visuals (For low drones)
+    if(triggerEffects) {
+        if(t + dur > bassEndTime) bassEndTime = t + dur;
+        bassIntervals.push({start: t, end: t + dur});
+
+        // Immediate visual hit (Only if effects enabled)
+        if(t <= audioCtx.currentTime + 0.2) env.bass = 1.0;
+    }
 }
 
-function playBass(t, freq, dur, type='sawtooth', cutoff=1000) {
+function playBass(t, freq, dur, type='sawtooth', cutoff=1000, triggerEffects=false) {
     dur = dur / playbackRate;
     
     // 1. Primary Oscillator
@@ -640,7 +653,16 @@ function playBass(t, freq, dur, type='sawtooth', cutoff=1000) {
     
     trackAudioNode(o); 
     trackAudioNode(o2);
-    env.bass = 1.0;
+    
+    // Track bass duration for visuals - NOW EXPLICITLY TRIGGERED
+    if(triggerEffects) {
+        if(t + dur > bassEndTime) bassEndTime = t + dur;
+        bassIntervals.push({start: t, end: t + dur});
+
+        // Immediate visual hit (Only if effects enabled)
+        // Increased threshold to 0.2s to catch more lookahead events instantly
+        if(t <= audioCtx.currentTime + 0.2) env.bass = 1.0;
+    }
 }
 
 function playSynth(t, freq, dur, type='square', vol=0.2) {
@@ -761,11 +783,13 @@ function scheduler() {
         beatCount++;
         
         // Preview Loop (short) or Full Track (long)
-        const limit = isPreviewing ? 32 : track.len;
+        // User requested NO short loop on preview, just play until cursor leaves
+        const limit = track.len; 
         if(beatCount >= limit) {
             if(isPreviewing || true) { // Always loop for now (Infinite Playback)
                 if(isPreviewing) stopAllSounds(); // Fix infinite bass bug
                 beatCount = 0; 
+                trackLoopCount++;
             }
         }
         
@@ -790,12 +814,12 @@ function processBeat(b, t, track) {
     
     // --- GENRE LOGIC ---
     if(s === 'grid') { // SYSTEM SHOCK
-        if(b%8===2) playBass(t, 55, 0.2, 'sawtooth', 800);
+        if(b%8===2) playBass(t, 55, 0.2, 'sawtooth', 800, true);
         if(b%2===0) playNoise(t, 0.05, 0.05); // Hats
         if(b%16===0) playSynth(t, 110, 0.5, 'square', 0.3);
     }
     else if(s === 'ether') { // DEEP ETHER
-        if(b%16===0) playBass(t, 40, 1.0, 'sine', 200);
+        if(b%16===0) playBass(t, 40, 1.0, 'sine', 200, false);
         if(b%8===0) playSynth(t, 330, 0.5, 'sine', 0.1);
         if(Math.random()>0.8) playSynth(t, 880, 0.1, 'sine', 0.05); // Sparkles
     }
@@ -809,7 +833,7 @@ function processBeat(b, t, track) {
     }
     else if(s === 'acid') { // ACID PROTOCOL
         const notes = [110, 110, 220, 110, 165, 110, 110, 130];
-        if(b%2===0) playBass(t, notes[(b/2)%8], 0.15, 'sawtooth', 400 + Math.sin(b*0.1)*300);
+        if(b%2===0) playBass(t, notes[(b/2)%8], 0.15, 'sawtooth', 400 + Math.sin(b*0.1)*300, true);
     }
     else if(s === 'neural') { // NEURAL NET - 3 MINUTE PROGRESSION
         const bar = Math.floor(b / 16);
@@ -817,15 +841,41 @@ function processBeat(b, t, track) {
         
         // --- INSTRUMENTS ---
         
-        // PADS (Intro, Break, Outro)
+        // PADS & INTRO BASS (Intro, Break, Outro)
         if(bar < 16 || (bar >= 64 && bar < 80) || bar >= 120) {
             if(step === 0 && bar % 8 === 0) {
-                playPad(t, 55, 6.0, 'triangle', 0.2); // Low drone
+                playPad(t, 55, 6.0, 'triangle', 0.2, true); // Low drone - TRIGGER EFFECTS (Continuous Hum)
                 playPad(t, 110, 6.0, 'sine', 0.1);
-                // SUB BASS LAYER (User request: "Very bassy")
-                playBass(t, 27.5, 6.0, 'sine', 150); 
             }
+            
+            // INTRO BASS - More variety (User request: "Too flat", then "Too strange")
+            // Instead of Neuro Bass (too aggressive), use a filtered Reese Pulse
+            if(bar < 16 && step % 16 === 0) { // Every bar
+                // Deep Reese Pulse (Cleaner, ominous)
+                playBass(t, 27.5, 2.0, 'sawtooth', 300, false); // Low cutoff, long sustain, EFFECTS DISABLED (User req: Remove 6-11s effect)
+                // Subtle modulation handled by synth envelope in playBass
+            }
+            else if((bar >= 64 && bar < 80)) {
+                // Break Bass - Deep Sustained
+                if(step === 0 && bar % 4 === 0) playBass(t, 27.5, 4.0, 'sine', 150, false); // DISABLE EFFECTS (User req: Only Low Pad triggers here)
+            }
+            
             if(Math.random() > 0.9 && step % 4 === 0) playNoise(t, 0.1, 0.05); // Random glitch
+            
+            // OUTRO SPECIFIC (Seamless Loop Prep)
+            if(bar >= 120) {
+                 // Final Impact at start of Outro to mark end of Climax
+                 if(bar === 120 && step === 0) playKick(t, true);
+                 
+                 // Fade out glitch effects (Echoes of the system)
+                 if(Math.random() > 0.7 && step % 4 === 0) playNoise(t, 0.05, 0.1);
+                 
+                 // Dying sub pulse (Heartbeat) - connecting back to Intro
+                 // Stop before the very end to prevent overlap with Intro
+                 if(step === 0 && bar % 2 === 0 && bar < 126) { 
+                     playBass(t, 27.5, 0.5, 'sine', 100, true); // ENABLED EFFECTS (End)
+                 }
+            }
         }
         
         // HI-HATS (Build, Drop, Climax)
@@ -853,7 +903,7 @@ function processBeat(b, t, track) {
             if(bar % 8 === 7 && step > 8 && step % 2 === 0) playNoise(t, 0.05, 0.15);
         }
         
-        // BASS (Drop, Climax) - MELODIC UPGRADE
+        // BASS (Drop, Climax) - MELODIC UPGRADE & VARIETY
         if((bar >= 32 && bar < 64) || (bar >= 96 && bar < 120)) {
              // Progression: Am -> F -> C -> G (Classic & Melodic)
              const pStep = bar % 4;
@@ -861,15 +911,28 @@ function processBeat(b, t, track) {
              if(pStep === 2) note = 43.65; // F (F1)
              if(pStep === 3) note = 49.00; // G (G1)
              
-             // Reese Bass (Long & Thick)
-             if(step === 0) playBass(t, note, 0.9, 'sawtooth', 800 + Math.sin(t*4)*300);
+             // NEURO BASS (Aggressive FM Texture)
+             // Pattern: X . . X . X . .
              
-             // Melodic Response / Rhythm
-             if(step === 7 && bar%2===0) playBass(t, note * 1.5, 0.4, 'square', 1000); // Fifth
-             if(step === 14) playBass(t, note, 0.25, 'sawtooth', 1200); // Octave pulse
-             
-             // Neuro Stabs (Climax only)
-             if(bar >= 96 && step % 4 === 0) playBass(t, 110, 0.1, 'sawtooth', 2000);
+             // Main Hit (Start of Bar)
+            if(step === 0) {
+                playNeuroBass(t, note, 0.8, 1.2, false); // Main growl - EFFECTS DISABLED (Only Low Pad/Hum triggers)
+            }
+            
+            // Mid-Bar hit (Syncopated)
+            if(step === 7) {
+                playNeuroBass(t, note, 0.4, 1.0, false); // Secondary growl - EFFECTS DISABLED
+            }
+            
+            // End Bar Glitch / Fill
+            if(step === 14) {
+                playBass(t, note * (Math.random()>0.5?1.5:2), 0.2, 'sawtooth', 2000, false); // Octave jump - EFFECTS DISABLED
+            }
+            
+            // Neuro Stabs (Climax only) - Aggressive
+            if(bar >= 96 && step % 4 === 2) {
+                playNeuroBass(t, 110, 0.15, 1.5, false); // Short stabs - EFFECTS DISABLED
+            }
         }
         
         // ARPS (Build)
@@ -911,7 +974,7 @@ function processBeat(b, t, track) {
         }
     }
     else if(s === 'gravity') { // GRAVITY WELL
-        if(b%8===0) playBass(t, 55, 0.4, 'sawtooth', 2000); // Wobble
+        if(b%8===0) playBass(t, 55, 0.4, 'sawtooth', 2000, true); // Wobble
         if(b%16===0) playSynth(t, 440, 0.5, 'triangle');
     }
     else if(s === 'flux') { // QUANTUM FLUX
@@ -966,35 +1029,400 @@ function updateThemeColor(hex) {
     document.documentElement.style.setProperty('--primary-rgb', `${r}, ${g}, ${b}`);
 }
 
+// --- ADVANCED SYNTHESIS ---
+
+// Distortion Curve Helper
+function makeDistortionCurve(amount) {
+    const k = typeof amount === 'number' ? amount : 50;
+    const n_samples = 44100;
+    const curve = new Float32Array(n_samples);
+    const deg = Math.PI / 180;
+    for (let i = 0; i < n_samples; ++i) {
+        const x = i * 2 / n_samples - 1;
+        curve[i] = (3 + k) * x * 20 * deg / (Math.PI + k * Math.abs(x));
+    }
+    return curve;
+}
+
+// Neuro Bass (FM Synthesis + Distortion)
+function playNeuroBass(t, freq, dur, intensity=1.0, triggerEffects=true) {
+    dur = dur / playbackRate;
+    
+    // 1. CARRIER (The Body)
+    const osc = audioCtx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(freq, t);
+    
+    // 2. MODULATOR (The Growl - FM)
+    // Modulates Carrier Frequency to create metallic texture
+    const mod = audioCtx.createOscillator();
+    mod.type = 'sine';
+    mod.frequency.setValueAtTime(freq, t); // 1:1 ratio
+    
+    const modGain = audioCtx.createGain();
+    // Growl Envelope: High mod index -> Low mod index
+    // This creates the "Womp" / vocal quality
+    modGain.gain.setValueAtTime(freq * 3, t); // High modulation start
+    modGain.gain.exponentialRampToValueAtTime(freq * 0.5, t + dur); // Decay
+    
+    mod.connect(modGain);
+    modGain.connect(osc.frequency);
+    
+    // 3. FILTER (The Movement)
+    // Bandpass moving down gives vocal vowel sounds
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.value = 8; // High resonance
+    filter.frequency.setValueAtTime(1500, t);
+    filter.frequency.exponentialRampToValueAtTime(100, t + dur);
+    
+    // 4. DISTORTION (The Grit)
+    const shaper = audioCtx.createWaveShaper();
+    shaper.curve = makeDistortionCurve(200); // Heavy distortion
+    shaper.oversample = '4x';
+    
+    // 5. OUTPUT GAIN
+    const gain = audioCtx.createGain();
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(0.3 * intensity, t + 0.05); // Attack
+    gain.gain.linearRampToValueAtTime(0, t + dur); // Decay
+    
+    // Connect Chain
+    osc.connect(filter);
+    filter.connect(shaper);
+    shaper.connect(gain);
+    gain.connect(masterGain);
+    
+    // Start/Stop
+    osc.start(t); osc.stop(t + dur + 0.1);
+    mod.start(t); mod.stop(t + dur + 0.1);
+    
+    trackAudioNode(osc);
+    trackAudioNode(mod);
+
+    // Track Neuro Bass for visuals (Always aggressive)
+    if(triggerEffects) {
+        if(t + dur > bassEndTime) bassEndTime = t + dur;
+        bassIntervals.push({start: t, end: t + dur});
+
+        // Immediate visual hit (Only if effects enabled)
+        // Increased threshold to 0.2s to catch more lookahead events instantly
+        if(t <= audioCtx.currentTime + 0.2) env.bass = 1.0;
+    }
+}
+
 let lastNeuralShapeColor = '';
+let currentNeuralShape = '';
+let neuralShapeLockCounter = 0;
+let tetrominoQueue = 0;
+let tetrominoCooldown = 0;
+let lastTetrominoType = -1; // To ensure variety in streaks
 
 function generateNeuralTargets(reset = false) {
     // 1. Choose a Random Shape Type
-    const shapes = ['sphere', 'cube', 'torus', 'cloud', 'shell', 'double', 'helix', 'ring'];
-    const shape = shapes[Math.floor(Math.random() * shapes.length)];
+    // Removed 'tetromino' from standard pool to control probability explicitly
+    const shapes = ['sphere', 'cube', 'torus', 'cloud', 'shell', 'double', 'helix', 'ring', 'pyramid', 'hourglass', 'prism'];
+    let shape = shapes[Math.floor(Math.random() * shapes.length)];
+    let forcedByQueue = false;
     
+    // Decrement Cooldown
+    if(tetrominoCooldown > 0) tetrominoCooldown--;
+    
+    // Streak Logic for Tetromino
+    if(tetrominoQueue > 0) {
+        shape = 'tetromino';
+        tetrominoQueue--;
+        forcedByQueue = true;
+    }
+    
+    // Rare Event: Isaac (2% chance)
+    if(!forcedByQueue && Math.random() < 0.02) {
+        shape = 'isaac';
+    }
+    
+    // Tetromino Event (5% chance) -> Trigger Streak of 3
+    // Added cooldown to prevent infinite chaining
+    if(!forcedByQueue && shape !== 'isaac' && tetrominoCooldown === 0 && Math.random() < 0.05) {
+        shape = 'tetromino';
+        tetrominoQueue = 2; // Current + 2 next = 3 total
+        tetrominoCooldown = 5; // Ensure at least 5 other shapes before next tetromino
+    }
+    
+    // DETERMINISTIC EVENT: Text "УТИЛИЗАТОРЫ" 
+    // Logic: 
+    // 1. NOT visible at very first start (Intro < 16 bars && trackLoopCount === 0)
+    // 2. Visible at Outro (>= 120 bars)
+    // 3. Visible at Intro IF repeating (Intro < 16 bars && trackLoopCount > 0)
+    
+    const currentBar = Math.floor(beatCount / 16);
+    if(currentTrackId === 5) {
+        if(currentBar >= 120) {
+            shape = 'text'; // Outro
+        } else if(currentBar < 16 && trackLoopCount > 0) {
+            shape = 'text'; // Intro (Repeat)
+        }
+    }
+    
+    currentNeuralShape = shape;
+    if(shape === 'text') {
+        neuralShapeLockCounter = 1; // Always refresh for text to keep it active during the zone
+    } else if(shape === 'isaac') {
+        neuralShapeLockCounter = 3; // Stay longer for Isaac
+    } else {
+        neuralShapeLockCounter = 0;
+    }
+
     // 2. Setup Nodes
-    const targetCount = 400; // Manageable count for smooth web
+    // Increase count for image-based shapes to capture details
+    let targetCount = 800;
+    if(shape === 'text' || shape === 'isaac') targetCount = 1400;
+    if(shape === 'tetromino') targetCount = 864; 
     
     if(reset) {
         neuralNodes = [];
+        neuralImpulses = [];
+    } else {
+        // Clear impulses when changing shapes to prevent artifacts
         neuralImpulses = [];
     }
     
     // Ensure we have enough nodes
     while(neuralNodes.length < targetCount) {
+        const nodeShapes = ['circle', 'square', 'triangle', 'rhombus'];
         neuralNodes.push({
             x:0, y:0, z:0, 
             baseX:0, baseY:0, baseZ:0, 
             targetX:0, targetY:0, targetZ:0,
-            connections: [], pulse: 0, isHub: Math.random()>0.95, activity: 0
+            connections: [], pulse: 0, isHub: Math.random()>0.95, activity: 0,
+            shapeType: nodeShapes[Math.floor(Math.random() * nodeShapes.length)],
+            customColor: null
         });
+    }
+    // Trim extra nodes (Crucial for Tetromino uniformity)
+    while(neuralNodes.length > targetCount) {
+        neuralNodes.pop();
+    }
+
+    // Pre-calculate Text/Isaac Points if needed
+    let textPoints = [];
+    if(shape === 'text') {
+        const txtCanvas = document.createElement('canvas');
+        const txtCtx = txtCanvas.getContext('2d');
+        txtCanvas.width = 1200; // Wide enough for long word
+        txtCanvas.height = 300;
+        txtCtx.font = 'bold 140px "Exo 2", sans-serif'; 
+        txtCtx.textAlign = 'center';
+        txtCtx.textBaseline = 'middle';
+        txtCtx.fillStyle = '#fff';
+        txtCtx.fillText('УТИЛИЗАТОРЫ', 600, 150);
+        
+        const pData = txtCtx.getImageData(0, 0, 1200, 300).data;
+        for(let y=0; y<300; y+=4) { 
+            for(let x=0; x<1200; x+=4) {
+                const index = (y * 1200 + x) * 4;
+                if(pData[index+3] > 128) { 
+                    textPoints.push({x: x - 600, y: y - 150, color: null}); 
+                }
+            }
+        }
+    } else if(shape === 'isaac') {
+        // Isaac Face Pixel Art (36x36 Grid) - Pixel Perfect
+        const palette = {
+            "O": "#DFD6D9",
+            "": "#628D93",
+            "D": "#010101",
+            "Y": "#B08C90",
+            "B": "#000000",
+            "h": "#FEFCFD",
+            "m": "#000004",
+            "": "#B58B8D",
+            "A": "#FFFFFF",
+            "": "#89A7A7",
+            "F": "#000002",
+            "q": "#B48C8D",
+            "J": "#CAB4B7",
+            "": "#AA6A6A",
+            "j": "#AA6A6B",
+            "v": "#8EBBC1",
+            "E": "#020202",
+            "": "#91BCC3",
+            "n": "#B38B89",
+            "g": "#070000",
+            "s": "#90BBC2",
+            "r": "#92BAC2",
+            "": "#5B868D",
+            "C": "#B48A8C",
+            "P": "#CFAFB2",
+            "a": "#CBB5B8",
+            "b": "#C9B2B8",
+            "": "#5A898F",
+            "": "#8EB9C2",
+            "U": "#040000",
+            "": "#5E8F96",
+            "p": "#92BAC4",
+            "]": "#CEB0B2",
+            "": "#B6898C",
+            "K": "#C9B3B6",
+            "": "#010200",
+            "l": "#B38B8B",
+            "{": "#638E95",
+            "_": "#B68A8B",
+            "~": "#B18F90",
+            "Q": "#D1B1B4",
+            "": "#608F95",
+            "": "#648B92",
+            "i": "#CBB2B5",
+            "^": "#C9B0B3",
+            "e": "#000200",
+            "V": "#C1ABAE",
+            "o": "#93BBC3",
+            "}": "#AF8F90",
+            "c": "#B28B8C",
+            "I": "#C9B5B7",
+            "x": "#5F8E96",
+            "u": "#608D93",
+            "M": "#C7BDBE",
+            "Z": "#010100",
+            "S": "#BCA9AB",
+            "`": "#010000",
+            "N": "#C3AAAE",
+            "L": "#050505",
+            "y": "#021013",
+            "": "#C8B3B8",
+            "": "#C8B2B4",
+            "T": "#C1A8AB",
+            "w": "#8FBCC2",
+            "X": "#AF8F92",
+            "f": "#000100",
+            "R": "#E0D6D5",
+            "W": "#B48B91",
+            "": "#B48D8E",
+            "H": "#C8B4B5",
+            "G": "#B38B8C",
+            "t": "#90BBC1",
+            "|": "#93B9C4",
+            "": "#000205",
+            "k": "#CBB2B6",
+            "z": "#738F93",
+            "[": "#B4878A",
+            "d": "#FEFEFE",
+        };
+
+        const pixelArt = [
+            "                                    ",
+            "                                    ",
+            "                                    ",
+            "                                    ",
+            "                                    ",
+            "              BBBBBBBBBB            ",
+            "            BBBBBBBBBBBBBB          ",
+            "         BBBBBCCCCCCCCCCBBBBB       ",
+            "        DEBFGHIIJJJJJIIJKGBBLB      ",
+            "       BBMNOPKKKKKKKKKKKKQRSTBB     ",
+            "       BUVWKKKKKKKKKKKKKKKKXYZB     ",
+            "      BD[]KKKKKKKKKKKKKKKKKK^_`B    ",
+            "     BBCaKKKKKKKKKKKKKKKKKKKKKGBB   ",
+            "     BBKKKKKKKKKKKKKKKKKKKKKKKbBB   ",
+            "    BBCKKKKKKKKKKKKKKKKKKKKKKKHCBB  ",
+            "    BBKKKKKKKKKKKKKKKKKKKKKKKKKKBB  ",
+            "   BBcKKKKKKKKKKKKKKKKKKKKKKKKKKcBB ",
+            "   BBCKCeBBBBGKKKKKKKKKKCBBBBfCKCBB ",
+            "   BBCKghddBBgKKKKKKKKKKgddBBFUKCBB ",
+            "   BBCiBAAABBBKKKKKKKKKKBAABBBBiCBB ",
+            "   BBCCBAAABBBKKKKKKKKKKBAABBBfCCBB ",
+            "   BfjCBBBBBBBKKBBBBBBKKBBBBBBfCjBB ",
+            "    BBCBBBBBBBKBBBBBBBBkBBBBBBfCBB  ",
+            "    BBjlmBBBBnKBAAAAAABklBBBBfcjBB  ",
+            "     B`CopppGKKBBBBBBBBkKqrppsG`B   ",
+            "     BBCossrKKKKKKKKKKKKKKtssrGBB   ",
+            "      BBuvsrKKKKKKKKKKKKKKtswxBB    ",
+            "       Byz{|}KKKKKKKKKKKK~tB     ",
+            "       DBKKKKKKKKKKBD     ",
+            "        BBBCKKKKKKKKBBBB      ",
+            "         BBBBBGGGGGGGGfBBBB       ",
+            "           BBBBBBBBBBBBBBBB         ",
+            "              BBBBBBBBBB            ",
+            "                                    ",
+            "                                    ",
+            "                                    ",
+            "                                    ",
+        ];
+
+        // Convert grid to points
+        // Grid is 36x36.
+        
+        const scale = 8; 
+        const offsetX = -18 * scale;
+        const offsetY = -18 * scale;
+
+        for(let y=0; y<pixelArt.length; y++) {
+            const row = pixelArt[y];
+            for(let x=0; x<row.length; x++) {
+                const char = row[x];
+                if(palette[char]) {
+                    textPoints.push({
+                        x: (x * scale) + offsetX, 
+                        y: (y * scale) + offsetY,
+                        color: palette[char]
+                    });
+                }
+            }
+        }
     }
     
     // 3. Generate Positions
+    
+    // For Image Shapes (text/isaac), use Shuffle Sampling to avoid duplicates/clumping
+    if(shape === 'text') {
+        // Shuffle points
+        for (let i = textPoints.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [textPoints[i], textPoints[j]] = [textPoints[j], textPoints[i]];
+        }
+    }
+
+    // Pre-calculate Tetromino Shape ONCE
+    let tetrominoBlocks = [];
+    let tetrominoType = 0;
+    if(shape === 'tetromino') {
+        // Ensure new type is different from last one
+        let newType = Math.floor(Math.random()*7);
+        while(newType === lastTetrominoType) {
+             newType = Math.floor(Math.random()*7);
+        }
+        tetrominoType = newType;
+        lastTetrominoType = newType;
+        
+        // Define offsets for each block type (x, y, z=0)
+        switch(tetrominoType) {
+            case 0: // I (Line)
+                tetrominoBlocks = [[-1.5,0,0], [-0.5,0,0], [0.5,0,0], [1.5,0,0]];
+                break;
+            case 1: // O (Square)
+                tetrominoBlocks = [[-0.5,-0.5,0], [0.5,-0.5,0], [-0.5,0.5,0], [0.5,0.5,0]];
+                break;
+            case 2: // T
+                tetrominoBlocks = [[-1,0,0], [0,0,0], [1,0,0], [0,1,0]];
+                break;
+            case 3: // S
+                tetrominoBlocks = [[-1,0,0], [0,0,0], [0,1,0], [1,1,0]];
+                break;
+            case 4: // Z
+                tetrominoBlocks = [[-1,1,0], [0,1,0], [0,0,0], [1,0,0]];
+                break;
+            case 5: // J
+                tetrominoBlocks = [[-1,0,0], [0,0,0], [1,0,0], [-1,1,0]];
+                break;
+            case 6: // L
+                tetrominoBlocks = [[-1,0,0], [0,0,0], [1,0,0], [1,1,0]];
+                break;
+        }
+    }
+
     neuralNodes.forEach((n, i) => {
         let tx=0, ty=0, tz=0;
-        
+        n.customColor = null; // Reset custom color
+
         // Randomizers
         const r1 = Math.random();
         const r2 = Math.random();
@@ -1076,6 +1504,116 @@ function generateNeuralTargets(reset = false) {
                 ty = h;
                 tz = Math.sin(rot) * radius + (r3-0.5)*20;
                 break;
+
+            case 'pyramid':
+                // Pyramid
+                const ph = (r1 - 0.5) * 200; // Height
+                const pr = (1 - (ph + 100) / 200) * 100; // Radius shrinks as we go up
+                const pang = r2 * Math.PI * 2;
+                tx = Math.cos(pang) * pr * r3;
+                ty = ph;
+                tz = Math.sin(pang) * pr * r3;
+                break;
+
+            case 'hourglass':
+                // Hourglass
+                const hh = (r1 - 0.5) * 200;
+                const hr = Math.abs(hh) * 0.8 + 10;
+                const hang = r2 * Math.PI * 2;
+                tx = Math.cos(hang) * hr * r3;
+                ty = hh;
+                tz = Math.sin(hang) * hr * r3;
+                break;
+                
+            case 'prism':
+                // Triangular Prism
+                const triH = (r1 - 0.5) * 200;
+                const triR = 80 * Math.sqrt(r2);
+                // 3 sides
+                const sideIdx = Math.floor(r3 * 3);
+                const a1 = (sideIdx * Math.PI * 2) / 3;
+                const a2 = ((sideIdx + 1) * Math.PI * 2) / 3;
+                const mix = Math.random(); // Point along edge
+                const px1 = Math.cos(a1) * triR;
+                const pz1 = Math.sin(a1) * triR;
+                const px2 = Math.cos(a2) * triR;
+                const pz2 = Math.sin(a2) * triR;
+                tx = px1 + (px2 - px1) * mix;
+                ty = triH;
+                tz = pz1 + (pz2 - pz1) * mix;
+                break;
+
+            case 'text':
+                // Text Points
+                if(textPoints.length > 0) {
+                    // Use sequential access (modulo length) to ensure coverage
+                    const pt = textPoints[i % textPoints.length];
+                    tx = pt.x * 0.9; 
+                    ty = pt.y * 0.9;
+                    tz = (r3 - 0.5) * 5; 
+                }
+                break;
+
+            case 'isaac':
+                // Isaac Face Points
+                if(textPoints.length > 0) {
+                    // Use sequential access
+                    const pt = textPoints[i % textPoints.length];
+                    tx = pt.x; 
+                    ty = pt.y;
+                    tz = (r3 - 0.5) * 5; // Flatter for clearer image (was 20)
+                    n.customColor = pt.color; 
+                }
+                break;
+                
+            case 'tetromino':
+                // GRID LATTICE VERSION
+                // Use pre-calculated tetrominoBlocks
+                const blockSize = 65;
+                const gridSize = 6; // 6x6x6 points per block = 216 points
+                const step = blockSize / (gridSize-1);
+                
+                const pointsPerBlock = gridSize*gridSize*gridSize;
+                const totalPoints = pointsPerBlock * 4;
+                
+                // Map current node index to a lattice point
+                // We cycle through points if we have more nodes than lattice points (or vice versa)
+                const pIdx = i % totalPoints;
+                
+                const blockIdx = Math.floor(pIdx / pointsPerBlock);
+                if(blockIdx < tetrominoBlocks.length) {
+                    const blk = tetrominoBlocks[blockIdx];
+                    
+                    // Inside the block: convert remainder to x,y,z grid
+                    const localIdx = pIdx % pointsPerBlock;
+                    
+                    const lx = localIdx % gridSize;
+                    const ly = Math.floor(localIdx / gridSize) % gridSize;
+                    const lz = Math.floor(localIdx / (gridSize*gridSize));
+                    
+                    // Center the grid in the block
+                    const offX = (lx * step) - (blockSize/2);
+                    const offY = (ly * step) - (blockSize/2);
+                    const offZ = (lz * step) - (blockSize/2);
+                    
+                    tx = (blk[0] * blockSize) + offX;
+                    ty = (blk[1] * blockSize) + offY;
+                    tz = (blk[2] * blockSize) + offZ;
+                } else {
+                    // Fallback (shouldn't happen with modulo)
+                    tx = 0; ty = 0; tz = 0;
+                }
+                break;
+                
+            default:
+                // Safety Fallback: Sphere
+                const thetaDef = r1 * Math.PI * 2;
+                const phiDef = Math.acos(2 * r2 - 1);
+                const rDef = 100 * Math.cbrt(r3);
+                tx = rDef * Math.sin(phiDef) * Math.cos(thetaDef);
+                ty = rDef * Math.sin(phiDef) * Math.sin(thetaDef);
+                tz = rDef * Math.cos(phiDef);
+                break;
         }
         
         n.targetX = tx;
@@ -1090,6 +1628,9 @@ function generateNeuralTargets(reset = false) {
     // 4. Re-Wire (Connect neighbors in TARGET space)
     neuralNodes.forEach(n => n.connections = []);
     
+    // Skip wiring for image shapes to keep them clean
+    // if(shape === 'isaac') return;
+
     // Simple Proximity Wiring
     for(let i=0; i<neuralNodes.length; i++) {
         const n1 = neuralNodes[i];
@@ -1110,7 +1651,7 @@ function generateNeuralTargets(reset = false) {
         
         candidates.sort((a,b) => a.d - b.d);
         // Reduced connectivity for cleaner look
-        const limit = n1.isHub ? 5 : 2; 
+        const limit = (shape === 'isaac') ? 4 : (n1.isHub ? 5 : 2); 
         
         for(let k=0; k<Math.min(limit, candidates.length); k++) {
             const n2Idx = candidates[k].idx;
@@ -1498,8 +2039,18 @@ function draw() {
             rotSpeed = 0.001;
         }
 
-        // Background: Deep Dark
-        ctx.fillStyle = 'rgba(5, 2, 10, 0.3)'; 
+        // Background: Deep Dark + Bass Tint
+        ctx.save();
+        
+        // Bass Shake
+        if(sustainedBass > 0.3) {
+            const shake = (sustainedBass - 0.3) * 70; // MASSIVE SHAKE (Doubled)
+            ctx.translate((Math.random()-0.5)*shake, (Math.random()-0.5)*shake);
+        }
+        
+        const bgR = 5 + sustainedBass * 40;
+        const bgB = 10 + sustainedBass * 20;
+        ctx.fillStyle = `rgba(${bgR}, 2, ${bgB}, 0.3)`; 
         ctx.fillRect(0,0,width,height);
 
         // --- NEURAL DUST (Background Context) ---
@@ -1513,7 +2064,18 @@ function draw() {
         }
         
         // Rotation & Beat
-        neuralRotation += rotSpeed;
+        if(currentNeuralShape === 'text' || currentNeuralShape === 'isaac' || currentNeuralShape === 'tetromino') {
+            // Stop rotation and align to front for readability
+            let current = neuralRotation % (Math.PI*2);
+            if(current > Math.PI) current -= Math.PI*2;
+            else if(current < -Math.PI) current += Math.PI*2;
+            
+            // Smoothly move to 0
+            neuralRotation += (0 - current) * 0.05;
+            neuralPitch += (0 - neuralPitch) * 0.05;
+        } else {
+            neuralRotation += rotSpeed;
+        }
         const beat = env.kick;
         
         // Smooth Zoom Interpolation
@@ -1529,7 +2091,12 @@ function draw() {
         if(mainCol !== lastNeuralShapeColor) {
             // Don't morph on very first frame if we just initialized (optional, but good for stability)
             if(lastNeuralShapeColor !== '') {
-                 generateNeuralTargets(false);
+                 // If showing text, hold it for a while
+                 if((currentNeuralShape === 'text' || currentNeuralShape === 'isaac') && neuralShapeLockCounter > 0) {
+                     neuralShapeLockCounter--;
+                 } else {
+                     generateNeuralTargets(false);
+                 }
             } else {
                  // First run, just set the color so we don't trigger immediately
                  lastNeuralShapeColor = mainCol;
@@ -1543,6 +2110,10 @@ function draw() {
         const cosX = Math.cos(neuralPitch);
         const sinX = Math.sin(neuralPitch);
         
+        // Jitter for heavy bass
+        let jitter = 0;
+        if(sustainedBass > 0.6) jitter = (sustainedBass - 0.6) * 15;
+
         neuralNodes.forEach(n => {
             // Smooth Interpolation
             n.baseX += (n.targetX - n.baseX) * 0.05;
@@ -1563,6 +2134,13 @@ function draw() {
             x2 *= (1 + beat*pulseIntensity);
             y2 *= (1 + beat*pulseIntensity);
             z2 *= (1 + beat*pulseIntensity);
+            
+            // HEAVY BASS JITTER
+            if(jitter > 0) {
+                x2 += (Math.random()-0.5) * jitter;
+                y2 += (Math.random()-0.5) * jitter;
+                z2 += (Math.random()-0.5) * jitter;
+            }
             
             // Project
             const fov = 400;
@@ -1587,27 +2165,67 @@ function draw() {
                 const end = neuralNodes[start.connections[Math.floor(Math.random()*start.connections.length)]];
                 neuralImpulses.push({
                     from: start, to: end, p: 0, 
-                    speed: 0.05 + Math.random()*0.05,
+                    speed: 0.05 + Math.random()*0.05 + env.bass*0.05,
                     trail: [] // For tail effect
                 });
             }
         }
         
         // Draw Connections (Web)
-        ctx.lineWidth = 0.5;
-        ctx.strokeStyle = mainCol; // Dynamic Color
+        ctx.lineWidth = 0.5 + sustainedBass * 2.5;
         ctx.globalAlpha = 0.15; // Slightly more visible web
-        ctx.beginPath();
-        neuralNodes.forEach(n => {
-            // Optimization: Only draw if close to front or active
-            if(n.z > -100 || n.activity > 0.01) {
-                n.connections.forEach(ci => {
-                    const n2 = neuralNodes[ci];
-                    ctx.moveTo(n.x, n.y); ctx.lineTo(n2.x, n2.y);
-                });
-            }
-        });
-        ctx.stroke();
+        
+        // Check if we have valid points for Isaac
+        if(currentNeuralShape === 'isaac') {
+             // Optimized Batch Drawing for Isaac (Groups by color to reduce draw calls)
+             const batches = {};
+             
+             neuralNodes.forEach(n => {
+                // Safety check: ensure coordinates are valid
+                if(isNaN(n.x) || isNaN(n.y)) return;
+                
+                if((n.z > -100 || n.activity > 0.01) && n.connections.length > 0) {
+                    const col = n.customColor || mainCol;
+                    if(!batches[col]) batches[col] = [];
+                    
+                    n.connections.forEach(ci => {
+                        // Safety check for connection index
+                        if(ci >= neuralNodes.length) return;
+                        
+                        const n2 = neuralNodes[ci];
+                        if(n2 && !isNaN(n2.x) && !isNaN(n2.y)) {
+                             batches[col].push(n.x, n.y, n2.x, n2.y);
+                        }
+                    });
+                }
+             });
+             
+             // Draw batches
+             for(let col in batches) {
+                 ctx.strokeStyle = col;
+                 ctx.beginPath();
+                 const pts = batches[col];
+                 for(let i=0; i<pts.length; i+=4) {
+                     ctx.moveTo(pts[i], pts[i+1]);
+                     ctx.lineTo(pts[i+2], pts[i+3]);
+                 }
+                 ctx.stroke();
+             }
+        } else {
+            // Standard Batch drawing for performance
+            ctx.strokeStyle = mainCol; // Dynamic Color
+            ctx.beginPath();
+            neuralNodes.forEach(n => {
+                // Optimization: Only draw if close to front or active
+                if(n.z > -100 || n.activity > 0.01) {
+                    n.connections.forEach(ci => {
+                        const n2 = neuralNodes[ci];
+                        ctx.moveTo(n.x, n.y); ctx.lineTo(n2.x, n2.y);
+                    });
+                }
+            });
+            ctx.stroke();
+        }
         
         // Draw Active Connections (Brighter)
         ctx.globalAlpha = 0.8;
@@ -1653,8 +2271,12 @@ function draw() {
             
             // Head (Glow)
             const sz = 6 * imp.from.projScale;
-            ctx.fillStyle = mainCol; 
-            ctx.beginPath(); ctx.arc(ix, iy, sz*2, 0, Math.PI*2); ctx.fill(); // Glow
+            ctx.fillStyle = mainCol;
+                if(currentNeuralShape === 'isaac' && imp.from.customColor) {
+                    ctx.fillStyle = imp.from.customColor;
+                }
+                
+                ctx.beginPath(); ctx.arc(ix, iy, sz*2, 0, Math.PI*2); ctx.fill(); // Glow
             ctx.fillStyle = '#fff';
             ctx.beginPath(); ctx.arc(ix, iy, sz, 0, Math.PI*2); ctx.fill(); // Core
             
@@ -1673,6 +2295,9 @@ function draw() {
             }
         }
         
+        // Restore blend mode for nodes
+        ctx.globalCompositeOperation = 'source-over';
+        
         // Draw Nodes
         neuralNodes.forEach(n => {
             // Optimization: Z-Culling
@@ -1682,25 +2307,132 @@ function draw() {
                 
                 // Active nodes turn white, Hubs are pink/special
                 let fill = mainCol;
-                if(n.activity > 0.3) fill = '#ffffff';
+                if(currentNeuralShape === 'isaac' && n.customColor) {
+                    fill = n.customColor;
+                }
+                else if(n.activity > 0.3) fill = '#ffffff';
                 else if(n.isHub) fill = '#ff88ff';
                 
                 ctx.fillStyle = fill;
                 ctx.globalAlpha = Math.min(1, alpha);
-                ctx.beginPath(); ctx.arc(n.x, n.y, size, 0, Math.PI*2); ctx.fill();
+                
+                // Draw Node Shape
+                ctx.beginPath();
+                switch(n.shapeType || 'circle') {
+                    case 'square':
+                        ctx.rect(n.x - size, n.y - size, size*2, size*2);
+                        break;
+                    case 'triangle':
+                        ctx.moveTo(n.x, n.y - size);
+                        ctx.lineTo(n.x + size, n.y + size);
+                        ctx.lineTo(n.x - size, n.y + size);
+                        ctx.closePath();
+                        break;
+                    case 'rhombus':
+                        ctx.moveTo(n.x, n.y - size*1.5);
+                        ctx.lineTo(n.x + size*1.5, n.y);
+                        ctx.lineTo(n.x, n.y + size*1.5);
+                        ctx.lineTo(n.x - size*1.5, n.y);
+                        ctx.closePath();
+                        break;
+                    default: // circle
+                        ctx.arc(n.x, n.y, size, 0, Math.PI*2);
+                }
+                ctx.fill();
                 
                 // Glow for hubs or active nodes
                 if(n.isHub || n.pulse > 0.1) {
                     ctx.shadowBlur = 15; ctx.shadowColor = fill;
                     ctx.fillStyle = '#fff';
-                    ctx.beginPath(); ctx.arc(n.x, n.y, size*0.8, 0, Math.PI*2); ctx.fill();
+                    ctx.beginPath(); 
+                    
+                    // Draw inner shape (same shape but smaller)
+                    const innerSize = size * 0.8;
+                    switch(n.shapeType || 'circle') {
+                        case 'square':
+                            ctx.rect(n.x - innerSize, n.y - innerSize, innerSize*2, innerSize*2);
+                            break;
+                        case 'triangle':
+                            ctx.moveTo(n.x, n.y - innerSize);
+                            ctx.lineTo(n.x + innerSize, n.y + innerSize);
+                            ctx.lineTo(n.x - innerSize, n.y + innerSize);
+                            ctx.closePath();
+                            break;
+                        case 'rhombus':
+                            ctx.moveTo(n.x, n.y - innerSize*1.5);
+                            ctx.lineTo(n.x + innerSize*1.5, n.y);
+                            ctx.lineTo(n.x, n.y + innerSize*1.5);
+                            ctx.lineTo(n.x - innerSize*1.5, n.y);
+                            ctx.closePath();
+                            break;
+                        default:
+                            ctx.arc(n.x, n.y, innerSize, 0, Math.PI*2);
+                    }
+                    ctx.fill();
                     ctx.shadowBlur = 0;
                 }
             }
         });
 
+        // --- REFINED BASS EFFECTS ("Liquid Cyber" Style) ---
+        
+        // 1. Digital Displacement (Glitch Tearing)
+        // This copies slices of the canvas and shifts them - creating a true glitch effect
+        if(sustainedBass > 0.45) {
+             const sliceCount = Math.floor(sustainedBass * 10); // Up to 10 slices (More chaos)
+             
+             for(let i=0; i<sliceCount; i++) {
+                 // Random slice parameters
+                 const h = 5 + Math.random() * 60; // Taller slices
+                 const y = Math.random() * (height - h);
+                 const shift = (Math.random() - 0.5) * 100 * sustainedBass; // Wider shift
+                 
+                 // Draw the shifted slice
+                 // Note: We use the canvas itself as source!
+                 try {
+                     ctx.drawImage(ctx.canvas, 0, y, width, h, shift, y, width, h);
+                     
+                     // Add "Chromatic Fringe" to the slice
+                     ctx.globalCompositeOperation = 'color-dodge'; // Glowing edges
+                     ctx.fillStyle = shift > 0 ? 'rgba(0, 255, 255, 0.8)' : 'rgba(255, 0, 0, 0.8)'; // Brighter fringe
+                     ctx.fillRect(shift > 0 ? shift : width+shift, y, Math.abs(shift), h);
+                     ctx.globalCompositeOperation = 'source-over';
+                 } catch(e) {
+                     // Fallback if canvas read fails (rare)
+                 }
+             }
+        }
+
+        // 2. Scanline Flow (Moving Interference)
+        if(sustainedBass > 0.3) {
+            ctx.fillStyle = `rgba(0, 0, 0, ${sustainedBass * 0.5})`; // Darker scanlines
+            // Move scanlines slowly
+            const offset = (frame * 2) % 8; 
+            for(let y = 0; y < height; y += 4) {
+                if((y + offset) % 8 === 0) ctx.fillRect(0, y, width, 2);
+            }
+        }
+        
+        // 3. Soft Bloom Flash (Pleasant Pulse)
+        if(sustainedBass > 0.6) {
+            ctx.globalCompositeOperation = 'overlay'; // Soft light
+            // Pulsing white glow based on bass
+            const opacity = (sustainedBass - 0.6) * 1.0; 
+            ctx.fillStyle = `rgba(255, 255, 255, ${opacity})`;
+            ctx.fillRect(0, 0, width, height);
+            
+            // Center Vignette (Focus attention)
+            const grad = ctx.createRadialGradient(width/2, height/2, width*0.2, width/2, height/2, width*0.8);
+            grad.addColorStop(0, 'rgba(0,0,0,0)');
+            grad.addColorStop(1, `rgba(0,0,20,${opacity * 0.6})`); // Deeper vignette
+            ctx.globalCompositeOperation = 'multiply';
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, width, height);
+        }
+
         ctx.globalCompositeOperation = 'source-over';
         ctx.globalAlpha = 1;
+        ctx.restore();
     }
     else if(s === 'gravity') { // GRAVITY WELL
         ctx.fillStyle = 'rgba(0,0,0,0.15)'; ctx.fillRect(0,0,width,height);
@@ -1774,7 +2506,36 @@ function draw() {
 function animate() {
     requestAnimationFrame(animate);
     frame++;
-    env.kick *= 0.9; env.bass *= 0.9; env.mid *= 0.9; env.high *= 0.8;
+    
+    // Check for sustained bass activity (Audio-Visual Sync)
+    // Use intervals for precise timing (avoid lookahead pre-fire)
+    let isBassActive = false;
+    if(audioCtx) {
+        const ct = audioCtx.currentTime;
+        // Cleanup old intervals
+        bassIntervals = bassIntervals.filter(i => i.end > ct);
+        // Check active
+        // Added slight lookahead (0.04s) to compensate for frame rendering latency and create "snappy" feel
+        isBassActive = bassIntervals.some(i => ct >= i.start - 0.04 && ct < i.end);
+    }
+
+    if(isBassActive) {
+        // Bass is currently playing! Keep intensity HIGH and STABLE.
+        // Removed random jitter to fix "strange" flickering
+        env.bass = Math.max(env.bass, 0.95);
+    } else {
+        env.bass *= 0.85; // Faster decay for snappier end
+    }
+    
+    env.kick *= 0.9; env.mid *= 0.9; env.high *= 0.8;
+    
+    // Smooth sustained bass (Fast attack, linear decay for control)
+    if(env.bass > sustainedBass) {
+        sustainedBass = env.bass;
+    } else {
+        sustainedBass *= 0.92; // Faster decay to prevent "mud"
+    }
+    
     draw();
     if(visualPhase === 'RUNNING') updateScroll();
 }
@@ -1946,6 +2707,7 @@ function previewTrack(id) {
 
 function resetSequencer() {
     beatCount = 0;
+    trackLoopCount = 0;
     // Important: Reset environment envelopes too
     env = { kick: 0, bass: 0, mid: 0, high: 0 };
 }
@@ -2013,6 +2775,7 @@ function playFullTrack(id) {
         
         infoContent.style.opacity = '0';
         menuContent.style.opacity = '0';
+        info.style.opacity = '0'; // Hide background gradient
     }, 300);
     
     // Ensure pointer events are off
