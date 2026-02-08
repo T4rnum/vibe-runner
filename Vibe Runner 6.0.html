@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>VIBE RUNNER 6.0 // SERPENT & SYNAPSE</title>
+    <style>
+        :root { --p-color: #0f0; --bg-color: #020202; }
+        body { margin: 0; overflow: hidden; background: var(--bg-color); cursor: crosshair; user-select: none; font-family: 'Courier New', monospace; }
+        canvas { display: block; width: 100%; height: 100%; }
+
+        /* --- UI LAYER --- */
+        #ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; padding: 30px; box-sizing: border-box;
+            display: flex; flex-direction: column; justify-content: space-between;
+            color: white; z-index: 10; transition: opacity 0.5s ease, transform 0.5s ease;
+        }
+        #ui-layer.hidden { opacity: 0; transform: scale(1.05); pointer-events: none; }
+
+        .hud-panel { background: rgba(0,0,0,0.6); backdrop-filter: blur(5px); padding: 15px; border: 1px solid #333; border-left: 3px solid var(--p-color); }
+        
+        h1 { font-size: 2.5rem; margin: 0; letter-spacing: 3px; text-transform: uppercase; text-shadow: 0 0 15px var(--p-color); }
+        .sub-text { opacity: 0.7; font-size: 0.8rem; margin-top: 5px; letter-spacing: 1px; }
+        .blink { animation: blink 2s infinite; }
+
+        /* Controls */
+        #controls { pointer-events: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+        .btn { 
+            background: rgba(255,255,255,0.05); border: 1px solid #444; color: #aaa; 
+            padding: 6px 12px; cursor: pointer; transition: 0.2s; text-transform: uppercase; font-size: 0.7rem; 
+        }
+        .btn:hover { border-color: white; color: white; background: rgba(255,255,255,0.15); }
+        .btn.active { border-color: var(--p-color); color: var(--p-color); background: rgba(0,20,0,0.3); box-shadow: 0 0 10px rgba(0,255,0,0.1) inset; }
+
+        #progress-bar { width: 100%; height: 3px; background: #222; margin-top: 15px; }
+        #progress-fill { height: 100%; background: var(--p-color); width: 0%; box-shadow: 0 0 10px var(--p-color); transition: width 0.1s linear; }
+
+        /* OVERLAY */
+        #overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: #000; display: flex; flex-direction: column; justify-content: center; align-items: center;
+            z-index: 100; transition: opacity 0.8s ease;
+        }
+        .start-btn { 
+            border: 2px solid var(--p-color); padding: 15px 30px; font-size: 1.2rem; cursor: pointer; 
+            letter-spacing: 3px; transition: 0.3s; color: var(--p-color); background: transparent; 
+            text-transform: uppercase; font-weight: bold;
+        }
+        .start-btn:hover { background: var(--p-color); color: black; box-shadow: 0 0 30px var(--p-color); }
+
+        @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+        .fade-out { opacity: 0 !important; pointer-events: none !important; }
+        .hint { position: absolute; bottom: 100px; width: 100%; text-align: center; font-size: 0.8rem; opacity: 0.5; }
+    </style>
+</head>
+<body>
+
+<div id="overlay">
+    <h1 style="font-size: 4vw; margin-bottom: 20px; color: white;">VIBE RUNNER 6.0</h1>
+    <div style="font-size: 1.2vw; letter-spacing: 5px; color: var(--p-color); margin-bottom: 40px;">SERPENT & SYNAPSE EDITION</div>
+    <button class="start-btn" id="start-btn">INITIALIZE SYSTEM</button>
+</div>
+
+<div id="ui-layer">
+    <div style="display:flex; justify-content:space-between;">
+        <div class="hud-panel">
+            <div style="display: flex; gap: 15px; align-items: center;">
+                <span id="status-txt" class="blink" style="color: var(--p-color);">STANDBY</span>
+                <span style="font-size: 0.7rem; opacity: 0.6;">BPM: <span id="bpm-display">--</span></span>
+            </div>
+            <div class="sub-text" id="track-mode">MODE: WAITING</div>
+        </div>
+        <div class="hud-panel" style="text-align: right;">
+            <button class="btn" id="hide-ui-btn">HIDE UI [H]</button>
+            <div style="margin-top:5px; font-size: 0.7rem; opacity: 0.5;">AUTO-MIX: ON</div>
+        </div>
+    </div>
+
+    <div class="hint" id="hint-text"></div>
+
+    <div>
+        <div style="display:flex; justify-content:space-between; align-items: flex-end; margin-bottom: 10px;">
+            <h1 id="track-title">SYSTEM READY</h1>
+            <div id="controls"></div>
+        </div>
+        <div id="progress-bar"><div id="progress-fill"></div></div>
+    </div>
+</div>
+
+<canvas id="canvas"></canvas>
+
+<script>
+/**
+ * VIBE RUNNER 6.0 // SERPENT & SYNAPSE
+ * New Features: Slither.io style Snake visualizer, Neural Network fractal visualizer.
+ */
+
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d', { alpha: false });
+let width, height, cx, cy;
+// Mouse target for snake
+let target = { x: 0, y: 0 };
+
+// State
+let isRunning = false;
+let isUiHidden = false;
+let frame = 0;
+let transitionState = 0;
+
+// Audio
+let audioCtx, masterGain, compressor, filterBus, delayNode;
+let nextNoteTime = 0;
+let currentTrackId = 0;
+let beatCount = 0;
+let env = { kick: 0, bass: 0, mid: 0, high: 0 };
+
+// DOM
+const ui = document.getElementById('ui-layer');
+const root = document.documentElement;
+const hint = document.getElementById('hint-text');
+
+function resize() {
+    width = canvas.width = window.innerWidth;
+    height = canvas.height = window.innerHeight;
+    cx = width / 2; cy = height / 2;
+    if(!isRunning) { target.x = cx; target.y = cy; }
+}
+window.addEventListener('resize', resize);
+resize();
+window.addEventListener('mousemove', e => {
+    target.x = e.clientX;
+    target.y = e.clientY;
+});
+
+// ================= AUDIO ENGINE V5 (Robust Base) =================
+function initAudio() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    audioCtx = new AC();
+    masterGain = audioCtx.createGain(); masterGain.gain.value = 0.6;
+    compressor = audioCtx.createDynamicsCompressor(); compressor.threshold.value = -10; compressor.ratio.value = 12;
+    filterBus = audioCtx.createBiquadFilter(); filterBus.type = 'lowpass'; filterBus.frequency.value = 22000;
+    
+    delayNode = audioCtx.createDelay(); delayNode.delayTime.value = 0.3;
+    const delayFb = audioCtx.createGain(); delayFb.gain.value = 0.4;
+    const delayFilt = audioCtx.createBiquadFilter(); delayFilt.frequency.value = 1000;
+    delayNode.connect(delayFb); delayFb.connect(delayFilt); delayFilt.connect(delayNode); delayFb.connect(masterGain);
+
+    filterBus.connect(masterGain); masterGain.connect(compressor); compressor.connect(audioCtx.destination);
+    startSequencer();
+}
+
+// Basic Synth Instruments
+function playKick(t, dist=false) {
+    const o = audioCtx.createOscillator(); const g = audioCtx.createGain();
+    o.frequency.setValueAtTime(dist?100:150, t); o.frequency.exponentialRampToValueAtTime(0.01, t+0.3);
+    if(dist) o.type = 'square';
+    g.gain.setValueAtTime(dist?0.8:1, t); g.gain.exponentialRampToValueAtTime(0.001, t+0.3);
+    o.connect(g); g.connect(masterGain); o.start(t); o.stop(t+0.4); env.kick = 1.0;
+}
+function playBass(t, f, d, type='sawtooth', res=1) {
+    const o = audioCtx.createOscillator(); const fil = audioCtx.createBiquadFilter(); const g = audioCtx.createGain();
+    o.type = type; o.frequency.value = f; fil.Q.value = res; fil.frequency.setValueAtTime(f*2, t); fil.frequency.exponentialRampToValueAtTime(f, t+d);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.5, t+0.02); g.gain.linearRampToValueAtTime(0, t+d);
+    o.connect(fil); fil.connect(g); g.connect(filterBus); o.start(t); o.stop(t+d+0.1); env.bass = 1.0;
+}
+function playSynth(t, f, d, type='sine', pan=0) {
+    const o = audioCtx.createOscillator(); const p = audioCtx.createStereoPanner(); const g = audioCtx.createGain();
+    o.type = type; o.frequency.value = f; p.pan.value = pan;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.2, t+0.05); g.gain.exponentialRampToValueAtTime(0.001, t+d);
+    o.connect(p); p.connect(g); g.connect(filterBus); g.connect(delayNode); o.start(t); o.stop(t+d+0.1); env.mid = 1.0;
+}
+function playNoise(t, d, vol=0.1) {
+    const b = audioCtx.createBuffer(1, audioCtx.sampleRate*d, audioCtx.sampleRate); const data = b.getChannelData(0);
+    for(let i=0; i<data.length; i++) data[i]=Math.random()*2-1;
+    const src = audioCtx.createBufferSource(); src.buffer = b; const f = audioCtx.createBiquadFilter(); f.type='highpass'; f.frequency.value=5000;
+    const g = audioCtx.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t+d);
+    src.connect(f); f.connect(g); g.connect(filterBus); src.start(t); env.high = 1.0;
+}
+
+// ================= TRACKS =================
+const TRACKS = [
+    {
+        name: "SERPENTINE FLOW", bpm: 132, length: 256, color: '#00ff88', style: 'snake',
+        hint: "MOVE MOUSE TO SLITHER. EAT BEAT-ORBS TO GROW.",
+        tick: (b, t) => {
+            // Progressive House feel
+            if(b%4===0) playKick(t);
+            if(b%8===4) playNoise(t, 0.15, 0.2); // Snare/Clap
+            // Rolling Bassline
+            const bassNotes = [55, 55, 55, 65.4, 55, 55, 82.4, 73.4];
+            if(b > 32) playBass(t, bassNotes[b%8], 0.2, 'sawtooth', 5 + env.mid*10);
+            // Arp
+            if(b > 64 && b%2===0) playSynth(t, 440 * [1, 1.5, 1.25, 2][(b/2)%4], 0.1, 'sine', Math.sin(b));
+        }
+    },
+    {
+        name: "NEURAL CYBERNETICS", bpm: 150, length: 192, color: '#ff0055', style: 'neural',
+        hint: "FRACTAL VISUALIZER. REACTS TO COMPLEX RHYTHMS.",
+        tick: (b, t) => {
+            // Breakbeat/IDM
+            const k = (b%16===0)||(b%16===6)||(b%16===10);
+            if(k) playKick(t, b%32===0);
+            if(b%4===2 || b%16===15) playNoise(t, 0.05, 0.1);
+            // Glitchy Bass stabs
+            if(Math.random()>0.7) playBass(t, 40 * (Math.random()>0.5?1:2.5), 0.1, 'square', 20);
+            // High synths
+            if(b%8===0) playSynth(t, 1200, 0.05, 'square', (Math.random()-0.5));
+        }
+    },
+    {
+        name: "DEEP VOID", bpm: 85, length: 128, color: '#4488ff', style: 'void',
+        hint: "CHILL AMBIENT MODE. RELAX AND FLOW.",
+        tick: (b, t) => {
+            if(b%16===0) playKick(t, true); // Soft deep kick
+            if(b%32===0) { playSynth(t, 110, 6, 'sine'); playSynth(t, 164.8, 6, 'sine', 0.3); }
+            if(b%4===0 && b>32) playNoise(t, 0.5, 0.05); // Ocean noise
+        }
+    }
+];
+
+// ================= SCHEDULER =================
+function schedule(time) {
+    if(transitionState === 1) return;
+    const tr = TRACKS[currentTrackId];
+    tr.tick(beatCount, time);
+    
+    if(beatCount % 4 === 0) {
+        document.getElementById('progress-fill').style.width = (beatCount/tr.length*100) + '%';
+    }
+    beatCount++;
+    if(beatCount >= tr.length) startTransition((currentTrackId + 1) % TRACKS.length);
+}
+
+function runSequencer() {
+    const bpm = TRACKS[currentTrackId].bpm;
+    const secPerBeat = 60.0 / bpm / 4;
+    while (nextNoteTime < audioCtx.currentTime + 0.1) {
+        schedule(nextNoteTime); nextNoteTime += secPerBeat;
+    }
+    requestAnimationFrame(runSequencer);
+}
+
+function startSequencer() {
+    const c = document.getElementById('controls'); c.innerHTML = '';
+    TRACKS.forEach((t, i) => {
+        const b = document.createElement('div'); b.className = 'btn'; b.innerText = t.name; b.id = `trk-${i}`;
+        b.onclick = () => { if(currentTrackId !== i) startTransition(i); };
+        c.appendChild(b);
+    });
+    changeTrackUI(0); nextNoteTime = audioCtx.currentTime + 0.1; runSequencer();
+}
+
+function startTransition(nextId) {
+    if(transitionState === 1) return; transitionState = 1;
+    const now = audioCtx.currentTime;
+    filterBus.frequency.exponentialRampToValueAtTime(100, now + 1.5); // Filter sweep down
+    masterGain.gain.linearRampToValueAtTime(0, now + 1.5);
+
+    setTimeout(() => {
+        currentTrackId = nextId; beatCount = 0; changeTrackUI(nextId);
+        resetVisuals(TRACKS[nextId].style);
+        const now2 = audioCtx.currentTime;
+        masterGain.gain.linearRampToValueAtTime(0.6, now2 + 1.0);
+        filterBus.frequency.setValueAtTime(22000, now2);
+        delayNode.delayTime.value = (60 / TRACKS[nextId].bpm) * 0.75;
+        transitionState = 0;
+    }, 1600);
+}
+
+function changeTrackUI(id) {
+    const t = TRACKS[id];
+    document.querySelectorAll('.btn').forEach(b => b.classList.remove('active'));
+    document.getElementById(`trk-${id}`).classList.add('active');
+    document.getElementById('track-title').innerText = t.name;
+    document.getElementById('track-title').style.color = t.color;
+    document.getElementById('track-mode').innerText = `STYLE: ${t.style.toUpperCase()}`;
+    document.getElementById('bpm-display').innerText = t.bpm;
+    root.style.setProperty('--p-color', t.color);
+    hint.innerText = t.hint;
+    hint.style.opacity = 1; setTimeout(() => hint.style.opacity = 0.5, 3000);
+}
+
+// ================= VISUAL ENGINES =================
+
+let snake = [], food = [];
+let particles = []; // For void mode
+
+function resetVisuals(style) {
+    if(style === 'snake') {
+        snake = [];
+        // Initialize snake body
+        for(let i=0; i<50; i++) snake.push({x: cx, y: cy + i*5});
+        food = [];
+    }
+    if(style === 'void') {
+        particles = [];
+    }
+}
+
+// --- V6 FEATURE: SLITHER SNAKE ---
+function drawSnake() {
+    ctx.fillStyle = 'rgba(0,0,0,0.15)'; ctx.fillRect(0,0,width,height);
+    const tr = TRACKS[currentTrackId];
+
+    // 1. Spawn Food on Beat
+    if(env.kick > 0.9 && Math.random() > 0.7) {
+        food.push({x: Math.random()*width, y: Math.random()*height, born: frame});
+    }
+
+    // 2. Update Head Position (Smooth follow)
+    const head = snake[0];
+    const dx = target.x - head.x; const dy = target.y - head.y;
+    const angle = Math.atan2(dy, dx);
+    const speed = 4 + env.bass * 4;
+    head.x += Math.cos(angle) * speed;
+    head.y += Math.sin(angle) * speed;
+
+    // 3. Update Body (Inverse Kinematics-ish)
+    const segDist = 8;
+    for(let i=1; i<snake.length; i++) {
+        const leader = snake[i-1]; const follower = snake[i];
+        const fx = leader.x - follower.x; const fy = leader.y - follower.y;
+        const dist = Math.sqrt(fx*fx + fy*fy);
+        if(dist > segDist) {
+            const ratio = (dist - segDist) / dist;
+            follower.x += fx * ratio * 0.6; // Smooth drag
+            follower.y += fy * ratio * 0.6;
+        }
+    }
+
+    // 4. Check Food Collision
+    for(let i=food.length-1; i>=0; i--) {
+        const f = food[i];
+        const distToHead = Math.hypot(head.x - f.x, head.y - f.y);
+        if(distToHead < 20) {
+            food.splice(i, 1);
+            // Grow snake
+            const tail = snake[snake.length-1];
+            for(let k=0;k<3;k++) snake.push({x: tail.x, y: tail.y});
+        }
+        // Draw Food
+        const pulse = Math.sin(frame*0.1 + f.born)*5;
+        ctx.fillStyle = tr.color; ctx.beginPath(); ctx.arc(f.x, f.y, 5+pulse+env.mid*5, 0, Math.PI*2); ctx.fill();
+    }
+
+    // 5. Draw Snake
+    ctx.shadowBlur = 10 + env.bass*20; ctx.shadowColor = tr.color;
+    for(let i=snake.length-1; i>=0; i--) {
+        const s = snake[i];
+        // Gradient color along body
+        const hue = (frame + i*2) % 360;
+        ctx.fillStyle = `hsl(${hue}, 100%, 50%)`;
+        
+        let size = (15 - (i/snake.length)*10); // Taper tail
+        if(i===0) size = 20 + env.kick*10; // Head swells on kick
+        else size += env.bass * 5; // Body swells on bass
+
+        ctx.beginPath(); ctx.arc(s.x, s.y, size, 0, Math.PI*2); ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+}
+
+// --- V6 FEATURE: NEURAL FRACTAL ---
+function drawNeural() {
+    ctx.fillStyle = 'rgba(0,0,0,0.2)'; ctx.fillRect(0,0,width,height);
+    const tr = TRACKS[currentTrackId];
+    ctx.strokeStyle = tr.color;
+    ctx.lineWidth = 2;
+    
+    const centerBass = env.bass * 100;
+    
+    ctx.save();
+    ctx.translate(cx, cy);
+    // Rotate entire fractal based on time and high freq interactions
+    ctx.rotate(frame * 0.005 + env.high*0.2);
+    
+    // Recursive fractal branch function
+    function branch(len, angle, depth) {
+        ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(0, -len); ctx.stroke();
+        ctx.translate(0, -len);
+        if(depth > 0) {
+            const newLen = len * 0.7;
+            // Branch split angle reacts to mid frequencies
+            const splitAngle = angle + env.mid * 0.5; 
+            ctx.save();
+            ctx.rotate(splitAngle); branch(newLen, angle, depth-1);
+            ctx.restore();
+            ctx.save();
+            ctx.rotate(-splitAngle); branch(newLen, angle, depth-1);
+            ctx.restore();
+        }
+    }
+
+    const initialLen = 80 + centerBass;
+    // Draw multiple symmetric branches
+    for(let i=0; i<6; i++) {
+        ctx.save();
+        ctx.rotate((Math.PI*2 / 6) * i);
+        branch(initialLen, 0.5, 3); // Depth 3 recursion
+        ctx.restore();
+    }
+    
+    // Central core glitch
+    if(env.kick > 0.8) {
+        ctx.fillStyle = 'white';
+        ctx.globalCompositeOperation = 'overlay';
+        ctx.beginPath(); ctx.arc(0,0, 50+Math.random()*50, 0, Math.PI*2); ctx.fill();
+    }
+    ctx.restore();
+}
+
+// --- VOID (Fallback from V5) ---
+function drawVoid() {
+    ctx.fillStyle = 'rgba(0,0,0,0.1)'; ctx.fillRect(0,0,width,height);
+    if(particles.length < 50) particles.push({x:Math.random()*width, y:Math.random()*height, vx:(Math.random()-0.5), vy:(Math.random()-0.5)});
+    ctx.fillStyle = TRACKS[currentTrackId].color;
+    particles.forEach(p => {
+        p.x+=p.vx+env.bass*(Math.random()-0.5)*5; p.y+=p.vy;
+        if(p.x<0||p.x>width) p.vx*=-1; if(p.y<0||p.y>height) p.vy*=-1;
+        ctx.beginPath(); ctx.arc(p.x, p.y, 2+env.mid*5, 0, Math.PI*2); ctx.fill();
+        particles.forEach(p2=>{
+            const d = Math.hypot(p.x-p2.x, p.y-p2.y);
+            if(d<100) { ctx.strokeStyle=`rgba(255,255,255,${1-d/100})`; ctx.beginPath(); ctx.moveTo(p.x,p.y); ctx.lineTo(p2.x,p2.y); ctx.stroke(); }
+        });
+    });
+}
+
+function animate() {
+    if(!isRunning) return; requestAnimationFrame(animate); frame++;
+    env.kick*=0.9; env.bass*=0.95; env.mid*=0.92; env.high*=0.85;
+    
+    if(transitionState === 1) {
+        // Transition Wipe effect
+        ctx.fillStyle = `rgba(0,0,0,0.2)`; ctx.fillRect(0,0,width,height);
+        ctx.strokeStyle = TRACKS[currentTrackId].color;
+        ctx.beginPath(); ctx.moveTo(0, height/2);
+        for(let i=0;i<width;i+=10) ctx.lineTo(i, height/2 + Math.sin(i*0.1 + frame*0.5)*100*env.kick);
+        ctx.stroke(); return;
+    }
+
+    const s = TRACKS[currentTrackId].style;
+    if(s==='snake') drawSnake();
+    else if(s==='neural') drawNeural();
+    else drawVoid();
+}
+
+// ================= EVENTS =================
+document.getElementById('start-btn').addEventListener('click', () => {
+    isRunning = true; document.getElementById('overlay').classList.add('fade-out');
+    document.getElementById('status-txt').innerText = "SYSTEM LIVE"; document.getElementById('status-txt').classList.remove('blink');
+    initAudio(); resetVisuals(TRACKS[0].style); animate();
+});
+
+function toggleUI() {
+    isUiHidden = !isUiHidden;
+    ui.classList.toggle('hidden', isUiHidden);
+    document.body.style.cursor = isUiHidden ? 'none' : 'crosshair';
+    document.getElementById('hide-ui-btn').innerText = isUiHidden ? "SHOW UI [H]" : "HIDE UI [H]";
+}
+document.getElementById('hide-ui-btn').addEventListener('click', toggleUI);
+document.addEventListener('keydown', e => { if(e.key.toLowerCase()==='h') toggleUI(); });
+
+</script>
+</body>
+</html>

@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>VIBE RUNNER 4.0 // LONG PLAY</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; cursor: crosshair; user-select: none; }
+        canvas { display: block; width: 100%; height: 100%; }
+        
+        #ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; display: flex; flex-direction: column; justify-content: space-between;
+            padding: 30px; box-sizing: border-box;
+            font-family: 'Courier New', monospace; color: white;
+            text-shadow: 0 0 4px rgba(0, 255, 0, 0.5); z-index: 10;
+        }
+
+        #overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: #000;
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            transition: opacity 0.5s ease; pointer-events: auto; z-index: 20;
+        }
+
+        h1 { font-size: 4rem; margin: 0; letter-spacing: 8px; color: #fff; text-transform: uppercase; }
+        .blink { animation: blink 1s infinite; }
+        
+        .hud-top { display: flex; justify-content: space-between; align-items: flex-start; }
+        .hud-bottom { display: flex; flex-direction: column; gap: 10px; }
+
+        .track-list { display: flex; gap: 10px; pointer-events: auto; flex-wrap: wrap; }
+        .track-btn { 
+            background: rgba(255,255,255,0.1); padding: 8px 16px; border: 1px solid #444; 
+            cursor: pointer; transition: all 0.2s; font-size: 0.9rem;
+        }
+        .track-btn:hover { background: #fff; color: #000; }
+        .track-btn.active { border-color: #0f0; color: #0f0; background: rgba(0,255,0,0.1); box-shadow: 0 0 10px rgba(0,255,0,0.2); }
+
+        #progress-wrapper { width: 100%; height: 6px; background: #222; margin-top: 10px; position: relative; }
+        #progress-fill { height: 100%; background: #0f0; width: 0%; box-shadow: 0 0 10px #0f0; transition: width 0.1s linear; }
+        
+        #phase-display { font-size: 1.5rem; color: #ff0055; font-weight: bold; margin-bottom: 5px; opacity: 0; transition: opacity 0.5s; }
+
+        @keyframes blink { 50% { opacity: 0.3; } }
+        .hidden { opacity: 0 !important; pointer-events: none !important; }
+    </style>
+</head>
+<body>
+
+<div id="overlay">
+    <h1>VIBE RUNNER 4.0</h1>
+    <p class="blink">[ CLICK TO START SESSION ]</p>
+    <p style="font-size: 0.8rem; color: #666; margin-top: 20px;">HEADPHONES RECOMMENDED</p>
+</div>
+
+<div id="ui-layer">
+    <div class="hud-top">
+        <div>
+            <div id="status">SYSTEM: ONLINE</div>
+            <div id="bpm-display" style="opacity:0.7">BPM: --</div>
+        </div>
+        <div style="text-align: right;">
+            <div id="time-display">00:00</div>
+            <div style="font-size: 0.7rem; color: #888;">AUTO-MIX ACTIVE</div>
+        </div>
+    </div>
+    
+    <div class="hud-bottom">
+        <div id="phase-display">DROP</div>
+        <h2 id="track-title" style="margin:0; font-size: 2.5rem; letter-spacing: 2px;">READY</h2>
+        <div id="progress-wrapper"><div id="progress-fill"></div></div>
+        
+        <div class="track-list" id="track-nav"></div>
+    </div>
+</div>
+
+<canvas id="canvas"></canvas>
+
+<script>
+/**
+ * VIBE RUNNER 4.0 - LONG PLAY & STRUCTURED
+ */
+
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d', { alpha: false });
+let width, height, cx, cy;
+
+// AUDIO CORE
+let audioCtx;
+let masterGain, compressor, delayNode, delayGain, filterNode;
+let isRunning = false;
+let startTime = 0;
+
+// STATE
+let currentTrackId = 0;
+let beatCount = 0; // Beats within current track
+let absoluteBeat = 0;
+let nextNoteTime = 0;
+let schedulerTimer = null;
+let isTransitioning = false;
+
+// VISUALS
+let frame = 0;
+let env = { kick: 0, bass: 0, mid: 0, high: 0 };
+let visualPhase = 'intro'; // intro, build, drop, break
+
+function resize() {
+    width = canvas.width = window.innerWidth;
+    height = canvas.height = window.innerHeight;
+    cx = width / 2; cy = height / 2;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ================= AUDIO ENGINE =================
+
+function initAudio() {
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    audioCtx = new AudioContext();
+
+    // 1. MASTER CHAIN
+    masterGain = audioCtx.createGain();
+    masterGain.gain.value = 0.5;
+
+    // 2. LIMITER (Prevents distortion)
+    compressor = audioCtx.createDynamicsCompressor();
+    compressor.threshold.value = -10;
+    compressor.ratio.value = 20; // Hard limiting
+    compressor.attack.value = 0.005;
+
+    // 3. FX BUS (Delay)
+    delayNode = audioCtx.createDelay();
+    delayNode.delayTime.value = 0.33; 
+    delayGain = audioCtx.createGain();
+    delayGain.gain.value = 0.3; // Feedback amount
+    
+    const delayFilter = audioCtx.createBiquadFilter();
+    delayFilter.type = 'lowpass';
+    delayFilter.frequency.value = 2000; // Dark echoes
+
+    // Routing: 
+    // Mix -> Master
+    // Mix -> Delay -> Filter -> DelayGain -> Delay (Loop) -> Master
+    
+    // Note: We will connect instruments to 'filterNode' (The Mix Bus)
+    filterNode = audioCtx.createBiquadFilter(); // DJ Filter
+    filterNode.type = 'lowpass';
+    filterNode.frequency.value = 22000;
+
+    filterNode.connect(masterGain);
+    
+    // Delay Loop
+    filterNode.connect(delayNode);
+    delayNode.connect(delayFilter);
+    delayFilter.connect(delayGain);
+    delayGain.connect(delayNode);
+    delayGain.connect(masterGain);
+
+    masterGain.connect(compressor);
+    compressor.connect(audioCtx.destination);
+
+    startSequencer();
+}
+
+// INSTRUMENTS (Safeguarded against clicks)
+
+function playKick(time, decay=0.4, punch=1.0, dist=false) {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    
+    osc.frequency.setValueAtTime(dist ? 100 : 150, time);
+    osc.frequency.exponentialRampToValueAtTime(0.01, time + decay);
+    
+    if (dist) osc.type = 'square'; 
+
+    // Smooth envelope start/end
+    gain.gain.setValueAtTime(0, time);
+    gain.gain.linearRampToValueAtTime(punch, time + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.001, time + decay);
+    
+    // Kick bypasses delay to stay tight
+    osc.connect(gain);
+    gain.connect(masterGain); 
+    
+    osc.start(time);
+    osc.stop(time + decay + 0.1);
+    env.kick = 1.0;
+}
+
+function playBass(time, freq, dur, type='sawtooth', cutoff=1000) {
+    const osc = audioCtx.createOscillator();
+    const filter = audioCtx.createBiquadFilter();
+    const gain = audioCtx.createGain();
+
+    osc.type = type;
+    osc.frequency.value = freq;
+
+    filter.type = 'lowpass';
+    filter.Q.value = 5;
+    filter.frequency.setValueAtTime(cutoff, time);
+    filter.frequency.exponentialRampToValueAtTime(freq, time + dur);
+
+    gain.gain.setValueAtTime(0, time);
+    gain.gain.linearRampToValueAtTime(0.4, time + 0.02);
+    gain.gain.linearRampToValueAtTime(0.001, time + dur); // Ensure silence at end
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(filterNode); // Send to main mix
+    
+    osc.start(time);
+    osc.stop(time + dur + 0.1);
+    env.bass = 1.0;
+}
+
+function playSynth(time, freq, dur, type='sine') {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    
+    osc.type = type;
+    osc.frequency.value = freq;
+    
+    gain.gain.setValueAtTime(0, time);
+    gain.gain.linearRampToValueAtTime(0.15, time + 0.05);
+    gain.gain.exponentialRampToValueAtTime(0.001, time + dur);
+
+    osc.connect(gain);
+    gain.connect(filterNode);
+    
+    osc.start(time);
+    osc.stop(time + dur + 0.1);
+    env.mid = 1.0;
+}
+
+function playNoise(time, dur, vol=0.1) {
+    const bSize = audioCtx.sampleRate * dur;
+    const b = audioCtx.createBuffer(1, bSize, audioCtx.sampleRate);
+    const d = b.getChannelData(0);
+    for(let i=0; i<bSize; i++) d[i] = Math.random() * 2 - 1;
+    
+    const src = audioCtx.createBufferSource();
+    src.buffer = b;
+    
+    const hp = audioCtx.createBiquadFilter();
+    hp.type = 'highpass'; hp.frequency.value = 5000;
+    
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(vol, time);
+    g.gain.exponentialRampToValueAtTime(0.001, time + dur);
+    
+    src.connect(hp); hp.connect(g); g.connect(filterNode);
+    src.start(time);
+    env.high = 1.0;
+}
+
+// ================= TRACK COMPOSITION (STRUCTURE) =================
+
+// Utility to define song sections
+function getSection(beat) {
+    if (beat < 32) return 'INTRO';
+    if (beat < 64) return 'BUILD';
+    if (beat < 192) return 'DROP'; // Long drop
+    if (beat < 224) return 'BREAK';
+    return 'OUTRO';
+}
+
+const TRACKS = [
+    {
+        name: "NEON PROTOCOL", bpm: 125, length: 256, palette: ['#F0F', '#0FF', '#111'], type: 'retro',
+        tick: (b, t) => {
+            const section = getSection(b);
+            visualPhase = section;
+
+            // KICK
+            if (section === 'INTRO' && b % 4 === 0 && b > 16) playKick(t, 0.5, 0.8);
+            if ((section === 'BUILD' || section === 'DROP') && b % 4 === 0) playKick(t, 0.3, 1.0);
+            if (section === 'BUILD' && b > 56 && b % 1 === 0) playKick(t, 0.1, 0.8); // Snare roll end of build
+
+            // BASS
+            if ((section === 'DROP' || section === 'OUTRO') && b % 4 === 2) playBass(t, 55, 0.2, 'sawtooth'); // Offbeat bass
+            
+            // MELODY / ARPS
+            if (section !== 'INTRO') {
+                if (b % 2 === 0) playSynth(t, 440, 0.1, 'triangle');
+                if (section === 'DROP' && b % 8 === 0) playSynth(t, 880, 0.5, 'square');
+            }
+
+            // HATS
+            if (section === 'DROP' || section === 'BUILD') {
+                if (b % 4 === 2) playNoise(t, 0.1, 0.1);
+                if (b % 16 === 14 || b % 16 === 15) playNoise(t, 0.05, 0.1);
+            }
+        }
+    },
+    {
+        name: "ACID RAIN", bpm: 138, length: 320, palette: ['#0F0', '#050', '#000'], type: 'acid',
+        tick: (b, t) => {
+            const section = getSection(b);
+            visualPhase = section;
+            
+            // INTRO: Atmospheric clicks
+            if (section === 'INTRO' && Math.random() > 0.7) playNoise(t, 0.05, 0.05);
+
+            // KICK: Hard 4/4
+            if ((section === 'BUILD' && b%2===0) || section === 'DROP') {
+                playKick(t, 0.2, 1.2, true);
+            }
+
+            // ACID LINE (The 303)
+            if (section !== 'INTRO' && section !== 'BREAK') {
+                const notes = [110, 110, 220, 110, 165, 110, 110, 130]; // Simple sequence
+                const note = notes[b % 8];
+                // Filter automation increases in build
+                let cutoff = 500;
+                if (section === 'BUILD') cutoff = 500 + (b%64)*50;
+                if (section === 'DROP') cutoff = 2000 + Math.sin(b*0.5)*1500;
+                
+                if (b % 1 === 0) playBass(t, note, 0.2, 'sawtooth', cutoff);
+            }
+
+            // SNARE
+            if (section === 'DROP' && b % 8 === 4) playNoise(t, 0.2, 0.2);
+        }
+    },
+    {
+        name: "DATA HEIST", bpm: 150, length: 256, palette: ['#FFF', '#F00', '#222'], type: 'glitch',
+        tick: (b, t) => {
+            const section = getSection(b);
+            visualPhase = section;
+
+            // Broken Beat Pattern
+            const isKick = (b%8 === 0) || (b%8 === 3) || (b%8 === 5 && Math.random()>0.5);
+            
+            if (section === 'DROP' && isKick) playKick(t, 0.2, 1.5, true);
+            if (section === 'BUILD' && b%2===0) playKick(t, 0.1, 0.8);
+
+            // Glitch Noises
+            if (section === 'DROP' && Math.random() > 0.6) {
+                playSynth(t, 1000 + Math.random()*2000, 0.05, 'square');
+            }
+            if (section === 'INTRO' && b%16===0) playBass(t, 55, 2.0, 'sine');
+        }
+    },
+    {
+        name: "VOID STATE", bpm: 90, length: 256, palette: ['#88F', '#00F', '#000'], type: 'ambient',
+        tick: (b, t) => {
+             const section = getSection(b);
+             visualPhase = section;
+             
+             // Slow heavy kick
+             if ((section === 'DROP' || section === 'BUILD') && b % 8 === 0) playKick(t, 1.5, 0.8);
+             
+             // Pads
+             if (b % 32 === 0) {
+                 playSynth(t, 220, 4.0, 'sine');
+                 setTimeout(() => playSynth(t + 0.1, 330, 4.0, 'sine'), 100); // Chord
+             }
+             
+             // Arp
+             if (section === 'DROP' && b % 1 === 0) {
+                 playSynth(t, 440 + (b%4)*110, 0.1, 'triangle');
+             }
+        }
+    }
+];
+
+// ================= SCHEDULER & TRANSITION =================
+
+function schedule(time) {
+    if (isTransitioning) return; // Stop scheduling old track notes during transition
+
+    const track = TRACKS[currentTrackId];
+    track.tick(beatCount, time);
+    
+    // Update UI Progress
+    const progress = (beatCount / track.length) * 100;
+    
+    // Sync UI updates to frame, not audio time (rough estimation)
+    if (Math.abs(audioCtx.currentTime - time) < 0.1) {
+       document.getElementById('progress-fill').style.width = progress + '%';
+       const phaseEl = document.getElementById('phase-display');
+       phaseEl.innerText = visualPhase;
+       phaseEl.style.opacity = 1;
+    }
+
+    beatCount++;
+    absoluteBeat++;
+
+    // AUTO-MIX
+    if (beatCount >= track.length) {
+        changeTrack((currentTrackId + 1) % TRACKS.length);
+    }
+}
+
+function runScheduler() {
+    const bpm = TRACKS[currentTrackId].bpm;
+    const secondsPerBeat = 60.0 / bpm / 4; // 16th notes
+    const lookahead = 0.1;
+
+    while (nextNoteTime < audioCtx.currentTime + lookahead) {
+        schedule(nextNoteTime);
+        nextNoteTime += secondsPerBeat;
+    }
+    schedulerTimer = requestAnimationFrame(runScheduler);
+}
+
+function startSequencer() {
+    // Generate UI
+    const nav = document.getElementById('track-nav');
+    nav.innerHTML = '';
+    TRACKS.forEach((t, i) => {
+        const btn = document.createElement('div');
+        btn.className = 'track-btn';
+        btn.innerText = t.name;
+        btn.onclick = () => changeTrack(i);
+        btn.id = 'tbtn-' + i;
+        nav.appendChild(btn);
+    });
+
+    changeTrack(0, true); // First start
+}
+
+function changeTrack(id, firstStart = false) {
+    if (isTransitioning && !firstStart) return;
+    if (!firstStart && id === currentTrackId) return;
+
+    isTransitioning = true;
+    console.log(`Transitioning to ${TRACKS[id].name}`);
+
+    // 1. FADE OUT OLD TRACK (Quickly)
+    const now = audioCtx.currentTime;
+    if (!firstStart) {
+        masterGain.gain.cancelScheduledValues(now);
+        masterGain.gain.setValueAtTime(masterGain.gain.value, now);
+        masterGain.gain.linearRampToValueAtTime(0, now + 0.5); // 500ms fade out
+    }
+
+    // 2. SWITCH LOGIC
+    setTimeout(() => {
+        currentTrackId = id;
+        beatCount = 0;
+        isTransitioning = false;
+        
+        // Reset timing
+        nextNoteTime = audioCtx.currentTime + 0.1;
+        
+        // Update Delay for new BPM
+        const secondsPerBeat = 60 / TRACKS[id].bpm;
+        delayNode.delayTime.value = secondsPerBeat * 0.75; 
+
+        // Update UI
+        document.querySelectorAll('.track-btn').forEach(b => b.classList.remove('active'));
+        document.getElementById('tbtn-' + id).classList.add('active');
+        document.getElementById('track-title').innerText = TRACKS[id].name;
+        document.getElementById('bpm-display').innerText = "BPM: " + TRACKS[id].bpm;
+        document.getElementById('track-title').classList.add('blink');
+        setTimeout(() => document.getElementById('track-title').classList.remove('blink'), 1000);
+
+        // FADE IN
+        const startNow = audioCtx.currentTime;
+        masterGain.gain.setValueAtTime(0, startNow);
+        masterGain.gain.linearRampToValueAtTime(0.5, startNow + 1.0); // 1s Fade in
+        
+        if (firstStart) runScheduler();
+
+    }, firstStart ? 0 : 600);
+}
+
+// ================= VISUALIZERS =================
+
+function drawAcid(track) {
+    ctx.fillStyle = 'rgba(0,0,0,0.1)';
+    ctx.fillRect(0,0,width,height);
+    
+    // Green Grid
+    ctx.strokeStyle = track.palette[1];
+    ctx.lineWidth = 1;
+    
+    // Perspective Floor
+    ctx.beginPath();
+    for(let i=-width; i<width*2; i+=100) {
+        ctx.moveTo(i + (frame%100), height);
+        ctx.lineTo(cx, cy);
+    }
+    // Moving lines
+    const offset = (frame * 5 * env.kick) % 200;
+    for(let i=cy; i<height; i+=50) {
+        let y = i + offset;
+        if(y>height) y-= (height-cy);
+        ctx.moveTo(0, y); ctx.lineTo(width, y);
+    }
+    ctx.stroke();
+
+    // The Acid Tunnel
+    ctx.strokeStyle = track.palette[0];
+    ctx.lineWidth = 3 + env.bass * 10;
+    ctx.beginPath();
+    const r = 100 + env.bass * 50;
+    ctx.arc(cx, cy, r, 0, Math.PI*2);
+    ctx.stroke();
+    
+    if (visualPhase === 'DROP') {
+        ctx.fillStyle = track.palette[0];
+        ctx.fillText("ACID", cx-20 + Math.random()*10, cy + Math.random()*10);
+    }
+}
+
+function drawGlitch(track) {
+    // Strobe background
+    if (env.kick > 0.8 && visualPhase === 'DROP') {
+        ctx.fillStyle = track.palette[0];
+        ctx.fillRect(0,0,width,height);
+    } else {
+        ctx.fillStyle = 'rgba(10,10,10,0.3)';
+        ctx.fillRect(0,0,width,height);
+    }
+
+    // Red Data Bars
+    ctx.fillStyle = track.palette[1];
+    const bars = 20;
+    for(let i=0; i<bars; i++) {
+        const h = Math.random() * height * env.mid;
+        ctx.fillRect(Math.random()*width, (height-h)/2, 5, h);
+    }
+    
+    // Text Glitch
+    ctx.font = "bold 100px Courier New";
+    ctx.fillStyle = "#FFF";
+    if (Math.random() > 0.8) {
+        ctx.fillText("ERROR", cx-150 + (Math.random()-0.5)*20, cy);
+    }
+}
+
+function drawRetro(track) {
+    ctx.fillStyle = 'rgba(20,0,30,0.2)';
+    ctx.fillRect(0,0,width,height);
+    
+    // Sun
+    const sunY = cy - 50;
+    const grad = ctx.createLinearGradient(0, sunY-100, 0, sunY+100);
+    grad.addColorStop(0, track.palette[0]);
+    grad.addColorStop(1, track.palette[1]);
+    
+    ctx.beginPath();
+    ctx.arc(cx, sunY, 80 + env.bass*10, 0, Math.PI*2);
+    ctx.fillStyle = grad;
+    ctx.fill();
+    
+    // Mountain lines
+    ctx.strokeStyle = track.palette[1];
+    ctx.beginPath();
+    ctx.moveTo(0, height);
+    for(let i=0; i<width; i+=20) {
+        ctx.lineTo(i, height - Math.abs(Math.sin(i*0.01)*100) - env.mid*50);
+    }
+    ctx.stroke();
+}
+
+function drawAmbient(track) {
+    ctx.fillStyle = 'rgba(0,0,0,0.05)'; // Long trails
+    ctx.fillRect(0,0,width,height);
+    
+    // Floating Orbs
+    for(let i=0; i<5; i++) {
+        ctx.beginPath();
+        const x = cx + Math.sin(frame*0.01 + i)*300;
+        const y = cy + Math.cos(frame*0.012 + i)*200;
+        ctx.arc(x, y, 20 + env.bass*40, 0, Math.PI*2);
+        ctx.fillStyle = track.palette[i%3];
+        ctx.fill();
+    }
+    
+    // Connection lines
+    if(env.mid > 0.5) {
+        ctx.strokeStyle = 'white';
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + (Math.random()-0.5)*width, cy + (Math.random()-0.5)*height);
+        ctx.stroke();
+    }
+}
+
+// ANIMATION LOOP
+function animate() {
+    if (!isRunning) return;
+    requestAnimationFrame(animate);
+    frame++;
+
+    // Envelopes decay
+    env.kick *= 0.9; env.bass *= 0.92; env.mid *= 0.9; env.high *= 0.8;
+
+    const t = TRACKS[currentTrackId];
+    
+    if (t.type === 'acid') drawAcid(t);
+    else if (t.type === 'glitch') drawGlitch(t);
+    else if (t.type === 'ambient') drawAmbient(t);
+    else drawRetro(t);
+    
+    // Phase HUD update
+    document.getElementById('time-display').innerText = 
+        Math.floor(audioCtx.currentTime / 60).toString().padStart(2,'0') + ":" + 
+        Math.floor(audioCtx.currentTime % 60).toString().padStart(2,'0');
+}
+
+// EVENTS
+document.addEventListener('click', () => {
+    if (!isRunning) {
+        isRunning = true;
+        document.getElementById('overlay').classList.add('hidden');
+        initAudio();
+        animate();
+    }
+});
+
+</script>
+</body>
+</html>

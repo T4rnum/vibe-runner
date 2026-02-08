@@ -1,0 +1,2103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>VIBE RUNNER 10.0 // LEGACY & FUTURE</title>
+    <link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;700;900&display=swap" rel="stylesheet">
+    <style>
+        :root { --primary: #0f0; --bg: #050505; }
+        :root {
+            --primary: #00ffaa;
+            --primary-rgb: 0, 255, 170;
+        }
+
+        body { 
+            margin: 0; overflow: hidden; background: var(--bg); 
+            font-family: 'Exo 2', sans-serif; color: white; user-select: none; 
+        }
+        
+        /* CRT EFFECT OVERLAY - DISABLED BY DEFAULT */
+        body::after {
+            content: " ";
+            display: none; /* User requested removal of stripes */
+            position: absolute;
+            top: 0; left: 0; bottom: 0; right: 0;
+            background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%), linear-gradient(90deg, rgba(255, 0, 0, 0.06), rgba(0, 255, 0, 0.02), rgba(0, 0, 255, 0.06));
+            z-index: 200;
+            background-size: 100% 2px, 3px 100%;
+            pointer-events: none;
+        }
+        body.enable-crt::after { display: block; }
+
+        canvas { display: block; width: 100%; height: 100%; position: absolute; top: 0; left: 0; z-index: 0; }
+        
+        /* --- UI OVERLAY --- */
+        #ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            z-index: 10; pointer-events: none;
+            display: flex; flex-direction: row;
+            transform-origin: top left; /* Pivot for fly animation */
+            transition: transform 1s cubic-bezier(0.68, -0.55, 0.265, 1.55), opacity 0.5s; /* Bouncy return */
+        }
+        
+        /* LEFT INFO PANEL */
+        #info-panel {
+            width: 40%; height: 100%; padding: 40px; box-sizing: border-box;
+            display: flex; flex-direction: column; justify-content: flex-end;
+            background: linear-gradient(90deg, rgba(0,0,0,0.8) 0%, rgba(0,0,0,0) 100%);
+            opacity: 0; transition: opacity 0.5s ease;
+        }
+        
+        #info-content {
+            display: flex; flex-direction: column; justify-content: flex-end;
+            height: 100%; /* Fix vertical alignment */
+        }
+        
+        h1 { 
+            font-size: 4rem; margin: 0; text-transform: uppercase; line-height: 0.9; 
+            text-shadow: 0 0 20px var(--primary), 2px 2px 0px #000;
+        }
+        
+        /* DISTORTED INTRO TEXT - RESTORED TO CLEAN */
+        .distorted-text {
+            text-align: center;
+            letter-spacing: 5px;
+            animation: pulseText 1s infinite alternate;
+        }
+        @keyframes pulseText { from { opacity: 0.8; } to { opacity: 1; text-shadow: 0 0 20px white; } }
+
+        .subtitle { font-size: 1.2rem; letter-spacing: 5px; color: var(--primary); margin-bottom: 20px; text-shadow: 0 0 10px var(--primary); opacity: 0.8; }
+        .desc { font-size: 0.9rem; max-width: 400px; line-height: 1.5; color: #ccc; margin-bottom: 40px; margin-top: 20px; border-left: 2px solid var(--primary); padding-left: 15px; }
+        
+        #info-bpm { color: var(--primary); text-shadow: 0 0 10px var(--primary); }
+        
+        /* RIGHT TRACK MENU (OSU STYLE - RADIAL) */
+        #menu-container {
+            width: 50%; height: 100%; position: absolute; right: 0; top: 0;
+            pointer-events: auto; 
+            perspective: 1000px;
+            /* Transition for container removed, now on content */
+        }
+        
+        /* CONTENT CONTAINERS FOR ANIMATION */
+        #info-content, #menu-content {
+            width: 100%; height: 100%;
+            position: relative; /* Ensure children can position absolutely */
+        }
+
+        #track-scroll {
+            position: absolute; 
+            right: 38%; /* Move significantly left into the screen */
+            top: 50%;
+            width: 0; height: 0;
+            transform-style: preserve-3d;
+        }
+        
+        .track-card {
+            position: absolute;
+            left: -500px; /* Center the card on the anchor point */
+            width: 1000px; height: 180px;
+            background: linear-gradient(90deg, rgba(20,20,20,0.95), rgba(40,40,40,1));
+            border: 1px solid #555; border-right: 8px solid #555;
+            display: flex; align-items: center; padding: 0 60px 0 40px; /* More padding on right for skew */
+            cursor: pointer; transition: background 0.2s, border-color 0.2s;
+            transform-origin: center center;
+            /* Parallelogram Shape (Left to Right Skew / /) */
+            clip-path: polygon(40px 0, 100% 0, calc(100% - 40px) 100%, 0 100%);
+            box-shadow: -10px 10px 30px rgba(0,0,0,0.7);
+            overflow: visible; /* Fix for hidden track names */
+        }
+        
+        .track-card:hover {
+            background: linear-gradient(90deg, rgba(60,60,60,0.9), rgba(100,100,100,1));
+            border-color: white; z-index: 100 !important;
+        }
+        
+        .track-card.active {
+            background: var(--primary) !important; color: black;
+            border-color: white;
+            box-shadow: 0 0 50px var(--primary);
+            z-index: 50;
+        }
+        
+        .card-img { 
+            width: 120px; height: 120px; background: rgba(0,0,0,0.3); border-radius: 50%;
+            margin-right: 40px; display: flex; align-items: center; justify-content: center; font-size: 4rem; 
+        }
+        .card-info { flex: 1; overflow: visible; }
+        .card-title { 
+            font-size: 2.5rem; /* Reduced from 3rem to fit long names */
+            font-weight: 900; text-transform: uppercase; font-style: italic; letter-spacing: 2px;
+            white-space: normal; line-height: 1.1;
+        }
+        .card-meta { font-size: 1.5rem; font-weight: bold; opacity: 0.8; margin-top: 10px; letter-spacing: 3px; }
+        
+        /* HUD & Progress Bar - Parallelogram (/ /) */
+        #hud {
+            position: absolute; bottom: 40px; left: 50%; transform: translateX(-50%) skewX(-20deg);
+            width: 850px; padding: 15px 60px;
+            background: rgba(var(--primary-rgb), 0.05);
+            backdrop-filter: blur(10px);
+            border: 1px solid var(--primary);
+            display: flex; flex-direction: column; gap: 10px;
+            opacity: 0; transition: opacity 0.5s;
+            box-shadow: 0 0 20px rgba(var(--primary-rgb), 0.2);
+            pointer-events: none; /* Allow clicks through empty areas */
+            z-index: 150;
+        }
+        
+        #hud-top-row {
+            display: flex; justify-content: space-between; align-items: flex-end;
+            font-weight: bold; letter-spacing: 2px;
+            transform: skewX(20deg); /* Counter-skew text */
+            pointer-events: auto;
+        }
+        
+        #progress-bg {
+            width: 100%; height: 10px; background: rgba(var(--primary-rgb), 0.2); position: relative;
+            cursor: default; overflow: hidden;
+            margin-bottom: 5px; 
+            /* Inherits skew from #hud, so it becomes a parallelogram */
+            pointer-events: auto;
+        }
+        #progress-fill {
+            width: 0%; height: 100%; background: var(--primary);
+            box-shadow: 0 0 10px var(--primary);
+            transition: width 0.1s linear;
+        }
+        
+        /* Controls */
+        .hud-controls {
+            display: flex; justify-content: space-between; align-items: center; pointer-events: auto; margin-top: 20px;
+            transform: skewX(20deg); /* Counter-skew text */
+        }
+        
+        /* CRT TOGGLE BTN */
+        .crt-btn {
+            background: transparent; border: 1px solid #555; color: #888;
+            padding: 5px 15px; cursor: pointer; font-family: 'Exo 2';
+            transition: 0.2s; font-size: 0.8em;
+            pointer-events: auto; /* Ensure clickable */
+            position: relative; z-index: 100;
+        }
+        .crt-btn.active {
+            border-color: var(--primary); color: var(--primary);
+            box-shadow: 0 0 10px var(--primary);
+        }
+        
+        /* Custom Range Slider */
+        input[type=range] {
+            -webkit-appearance: none; width: 200px; background: transparent;
+            transform: skewX(-20deg); /* Match HUD Skew */
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none; height: 20px; width: 10px;
+            background: var(--primary); cursor: pointer;
+            margin-top: -8px; /* box-shadow removed */
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%; height: 4px; cursor: pointer;
+            background: #444; border-radius: 2px;
+        }
+        
+        #overlay-start {
+            position: absolute; top:0; left:0; width:100%; height:100%;
+            background: #000; z-index: 100; display: flex; align-items: center; justify-content: center;
+            flex-direction: column; transition: opacity 1s;
+        }
+        .start-btn {
+            padding: 20px 60px; border: 2px solid white; color: white; font-size: 2rem;
+            cursor: pointer; text-transform: uppercase; letter-spacing: 5px;
+            transition: 0.3s;
+        }
+        .start-btn:hover { background: white; color: black; box-shadow: 0 0 50px white; }
+
+    </style>
+</head>
+<body>
+
+<div id="overlay-start">
+    <h1 style="font-size: 6rem; margin-bottom: 20px;">VIBE RUNNER 10.0</h1>
+    <div class="start-btn" id="btn-enter">ИНИЦИАЛИЗАЦИЯ</div>
+    <div id="start-crt-hint" style="margin-top: 20px; font-size: 0.9rem; opacity: 0.6; letter-spacing: 2px;">НАЖМИ [C] ЧТОБЫ ПЕРЕКЛЮЧИТЬ ЭФФЕКТ CRT</div>
+</div>
+
+<!-- Global CRT Toggle (Visible in Menu) -->
+<!-- REMOVED BUTTON AS PER REQUEST -->
+
+<canvas id="viz"></canvas>
+
+<div id="ui-layer">
+    <div id="info-panel">
+        <div id="info-content">
+            <div class="subtitle">ВЫБРАННЫЙ ТРЕК</div>
+            <h1 id="info-title">СИСТЕМНЫЙ ШОК</h1>
+            <div class="desc" id="info-desc">
+                Индустриальная война сетей. Агрессивные биты и визуализация красной тревоги.
+                <br><br>ИСТОЧНИК: VR 1.0
+            </div>
+            <div style="font-size: 3rem; font-weight: bold;" id="info-bpm">140 BPM</div>
+        </div>
+    </div>
+    
+    <div id="menu-container">
+        <div id="menu-content">
+            <div id="track-scroll">
+                <!-- Generated by JS -->
+            </div>
+        </div>
+    </div>
+</div>
+
+<div id="hud">
+    <div id="hud-top-row">
+        <span id="hud-status">ИГРАЕТ</span>
+        <span id="hud-time">00:00</span>
+    </div>
+    <div id="progress-bg"><div id="progress-fill"></div></div>
+    
+    <div class="hud-controls">
+        <div style="display:flex; align-items:center; gap:20px;">
+            <div style="font-size: 0.9em; opacity: 0.7; letter-spacing: 1px;">СКОРОСТЬ</div>
+            <div style="display: flex; align-items: center;">
+                <input type="range" id="speed-slider" min="0.5" max="2.0" step="0.1" value="1.0">
+                <span id="speed-val" style="width: 40px; text-align: right; font-weight: bold;">1.0x</span>
+            </div>
+        </div>
+        
+        <!-- CRT Hint -->
+        <div style="font-size: 0.8em; opacity: 0.5; letter-spacing: 1px;">[C] ВКЛ/ВЫКЛ CRT | [H] ИНТЕРФЕЙС</div>
+    </div>
+</div>
+
+<script>
+/**
+ * VIBE RUNNER 10.0 // THE COLLECTION
+ * Features:
+ * - OSU-style Menu with Live Previews
+ * - Consolidated Audio Engine (FM + Subtractive + Glitch)
+ * - 8 Remastered Tracks
+ */
+
+// --- CONFIG ---
+const TRACKS = [
+    {
+        id: 0, name: "СИСТЕМНЫЙ ШОК", bpm: 140, len: 192, color: "#ff0000", icon: "⚡",
+        desc: "Индустриальная война сетей. Агрессивные биты и визуализация красной тревоги.",
+        style: "grid", palette: ['#300', '#f00', '#fff']
+    },
+    {
+        id: 1, name: "ГЛУБОКИЙ ЭФИР", bpm: 120, len: 256, color: "#00ffff", icon: "🌊",
+        desc: "Подводное эмбиент-путешествие. Глубокий бас и парящие частицы.",
+        style: "ether", palette: ['#002', '#0ff', '#08f']
+    },
+    {
+        id: 2, name: "КРАЖА ДАННЫХ", bpm: 150, len: 320, color: "#ffaa00", icon: "💾",
+        desc: "Глитч-хоп инфильтрация. Ломаные ритмы и потоки поврежденных данных. Расширенный микс.",
+        style: "glitch", palette: ['#111', '#fa0', '#fff']
+    },
+    {
+        id: 3, name: "СОСТОЯНИЕ ПУСТОТЫ", bpm: 90, len: 256, color: "#ffffff", icon: "⚫",
+        desc: "Минималистичный эмбиент пустоты. Медленно, тяжело и необъятно.",
+        style: "void", palette: ['#000', '#444', '#fff']
+    },
+    {
+        id: 4, name: "КИСЛОТНЫЙ ПРОТОКОЛ", bpm: 135, len: 320, color: "#00ff00", icon: "☣️",
+        desc: "Симуляция TB-303 Acid Techno. Резонансные фильтры и токсичные визуалы.",
+        style: "acid", palette: ['#010', '#0f0', '#ff0']
+    },
+    {
+        id: 5, name: "НЕЙРОСЕТЬ", bpm: 172, len: 2100, color: "#ff00ff", icon: "🧠",
+        desc: "Высокоскоростная DnB нейрообработка. Прогрессивная структура (3 мин).",
+        style: "neural", palette: ['#202', '#f0f', '#0ff']
+    },
+    {
+        id: 6, name: "ГРАВИТАЦИОННЫЙ КОЛОДЕЦ", bpm: 140, len: 256, color: "#aa00ff", icon: "🌌",
+        desc: "Дабстеп на основе физики. Частицы подчиняются гравитации мыши.",
+        style: "gravity", palette: ['#102', '#a0f', '#fff']
+    },
+    {
+        id: 7, name: "КВАНТОВЫЙ ПОТОК", bpm: 128, len: 256, color: "#0088ff", icon: "⚛️",
+        desc: "Симуляция взаимосвязанных частиц. Мелодичный IDM.",
+        style: "flux", palette: ['#001', '#08f', '#fff']
+    }
+];
+
+// --- GLOBALS ---
+let transitionTimer = null; // Store timeout for cleanup
+const canvas = document.getElementById('viz');
+const ctx = canvas.getContext('2d', { alpha: false });
+let width, height, cx, cy;
+let mouse = { x: 0, y: 0 };
+
+let audioCtx;
+let masterGain, filterBus, delayNode, compressor;
+let schedulerTimer;
+let nextNoteTime = 0;
+let beatCount = 0;
+let currentTrackId = -1; // -1 = None
+let isPlaying = false;
+let isPreviewing = false;
+let previewTimer = null;
+
+// Audio State
+let env = { kick: 0, bass: 0, mid: 0, high: 0 };
+let frame = 0;
+
+// UI State
+let scrollY = 0;
+let targetScrollY = 0;
+
+let visualPhase = 'IDLE'; // IDLE, BOOT, RUNNING
+let bootFrame = 0;
+
+// --- INITIALIZATION ---
+function resize() {
+    width = canvas.width = window.innerWidth;
+    height = canvas.height = window.innerHeight;
+    cx = width/2; cy = height/2;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// MOUSE INTERACTION (ROTATION)
+let isDragging = false;
+let lastMouseX = 0;
+let lastMouseY = 0;
+
+window.addEventListener('mousedown', e => {
+    if(e.button === 0) { // Left Click
+        isDragging = true;
+        lastMouseX = e.clientX;
+        lastMouseY = e.clientY;
+    }
+});
+
+window.addEventListener('mouseup', () => isDragging = false);
+
+window.addEventListener('mousemove', e => { 
+    mouse.x = e.clientX; 
+    mouse.y = e.clientY; 
+    
+    if(isDragging) {
+        // Allow rotation if Neural Network is visible
+        const isNeural = currentTrackId !== -1 && TRACKS[currentTrackId] && TRACKS[currentTrackId].style === 'neural';
+        const isVisible = visualPhase === 'GAME' || (visualPhase === 'RUNNING' && isPreviewing);
+        
+        if(isNeural && isVisible) {
+            const dx = e.clientX - lastMouseX;
+            const dy = e.clientY - lastMouseY;
+            neuralRotation += dx * 0.005;
+            neuralPitch += dy * 0.005;
+            lastMouseX = e.clientX;
+            lastMouseY = e.clientY;
+        }
+    }
+});
+
+document.getElementById('btn-enter').addEventListener('click', () => {
+    initAudio();
+    
+    // Ensure HUD is hidden
+    document.getElementById('hud').style.opacity = 0;
+    
+    // Start Boot Sequence
+    visualPhase = 'BOOT';
+    const overlay = document.getElementById('overlay-start');
+    overlay.style.transition = 'background 0.5s, opacity 1s';
+    overlay.style.background = 'rgba(0,0,0,0)'; // Reveal Canvas
+    overlay.style.pointerEvents = 'none'; // ALLOW CLICKS THROUGH
+    
+    document.getElementById('btn-enter').style.display = 'none'; // Hide button
+    document.getElementById('start-crt-hint').style.display = 'none'; // Hide CRT hint
+    const title = document.querySelector('#overlay-start h1');
+    title.style.display = 'none'; // Remove text to show only canvas
+    
+    animate();
+    
+    // Sequence handled by draw() loop for sync
+});
+
+// --- AUDIO ENGINE (HYBRID & GENERATIVE) ---
+function initAudio() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    audioCtx = new AC();
+    
+    // Master Chain
+    masterGain = audioCtx.createGain(); masterGain.gain.value = 0.5;
+    compressor = audioCtx.createDynamicsCompressor();
+    compressor.threshold.value = -12; compressor.ratio.value = 12;
+    
+    // FX Bus
+    filterBus = audioCtx.createBiquadFilter(); filterBus.type = 'lowpass'; filterBus.frequency.value = 20000;
+    delayNode = audioCtx.createDelay(); delayNode.delayTime.value = 0.3;
+    const delayFb = audioCtx.createGain(); delayFb.gain.value = 0.4;
+    
+    // Routing
+    filterBus.connect(masterGain);
+    filterBus.connect(delayNode);
+    delayNode.connect(delayFb); delayFb.connect(delayNode); delayFb.connect(masterGain);
+    masterGain.connect(compressor);
+    compressor.connect(audioCtx.destination);
+    
+    // --- GENERATIVE STARTUP SOUND ---
+    // Unique every time!
+    const t = audioCtx.currentTime;
+    const impactTime = t + 1.5; // FASTER AUDIO (As requested), Visuals stay at 3.5s
+    
+    // 1. RANDOMIZE KEY & TEXTURE
+    const roots = [55, 65.41, 73.42, 82.41, 98]; // A, C, D, E, G (Low)
+    const rootFreq = roots[Math.floor(Math.random() * roots.length)];
+    const waveTypes = ['sawtooth', 'square', 'triangle'];
+    const texture = waveTypes[Math.floor(Math.random() * waveTypes.length)];
+    const isDark = Math.random() > 0.5;
+    
+    // 2. THE DRONE (The Foundation)
+    const droneOsc = audioCtx.createOscillator();
+    droneOsc.type = texture;
+    droneOsc.frequency.setValueAtTime(rootFreq, t);
+    // Pitch drift
+    droneOsc.frequency.linearRampToValueAtTime(rootFreq * (isDark ? 0.5 : 1.5), impactTime); 
+    
+    const droneFilter = audioCtx.createBiquadFilter();
+    droneFilter.type = 'lowpass';
+    droneFilter.frequency.setValueAtTime(100, t);
+    droneFilter.frequency.exponentialRampToValueAtTime(800, impactTime - 0.5);
+    
+    const droneGain = audioCtx.createGain();
+    droneGain.gain.setValueAtTime(0, t);
+    droneGain.gain.linearRampToValueAtTime(0.4, t + 1.0);
+    droneGain.gain.linearRampToValueAtTime(0.6, impactTime - 0.2);
+    droneGain.gain.exponentialRampToValueAtTime(0.001, impactTime);
+    
+    droneOsc.connect(droneFilter); droneFilter.connect(droneGain); droneGain.connect(masterGain);
+    droneOsc.start(t); droneOsc.stop(impactTime + 0.1);
+
+    // 3. THE RISER (Tension)
+    const riserOsc = audioCtx.createOscillator();
+    riserOsc.type = 'sawtooth';
+    const riserStart = 100 + Math.random()*200;
+    const riserEnd = 2000 + Math.random()*3000;
+    riserOsc.frequency.setValueAtTime(riserStart, t + 1.0);
+    riserOsc.frequency.exponentialRampToValueAtTime(riserEnd, impactTime);
+    
+    const riserPan = audioCtx.createStereoPanner();
+    riserPan.pan.setValueAtTime(Math.random() > 0.5 ? -1 : 1, t);
+    riserPan.pan.linearRampToValueAtTime(0, impactTime);
+    
+    const riserGain = audioCtx.createGain();
+    riserGain.gain.setValueAtTime(0, t + 1.0);
+    riserGain.gain.exponentialRampToValueAtTime(0.3, impactTime - 0.1);
+    riserGain.gain.linearRampToValueAtTime(0, impactTime);
+    
+    riserOsc.connect(riserPan); riserPan.connect(riserGain); riserGain.connect(filterBus);
+    riserOsc.start(t + 1.0); riserOsc.stop(impactTime);
+
+    // 4. RANDOM GLITCHES (Data Injection)
+    const glitchCount = 10 + Math.floor(Math.random() * 20);
+    for(let i=0; i<glitchCount; i++) {
+        const osc = audioCtx.createOscillator();
+        osc.type = Math.random() > 0.5 ? 'square' : 'sawtooth';
+        osc.frequency.setValueAtTime(200 + Math.random()*2000, t);
+        
+        const g = audioCtx.createGain();
+        const start = t + Math.random() * 3.0;
+        const dur = 0.02 + Math.random() * 0.05;
+        
+        g.gain.setValueAtTime(0, start);
+        g.gain.linearRampToValueAtTime(0.15, start + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.001, start + dur);
+        
+        const panner = audioCtx.createStereoPanner();
+        panner.pan.value = (Math.random() * 2) - 1;
+        
+        osc.connect(g); g.connect(panner); panner.connect(filterBus);
+        osc.start(start); osc.stop(start + dur + 0.1);
+    }
+
+    // 5. THE IMPACT & PLEASANT ENDING (Resolution)
+    // Instead of a crash, we play a lush chord
+    
+    // Kick Impact
+    const kick = audioCtx.createOscillator();
+    kick.frequency.setValueAtTime(150, impactTime);
+    kick.frequency.exponentialRampToValueAtTime(40, impactTime + 0.5);
+    const kickGain = audioCtx.createGain();
+    kickGain.gain.setValueAtTime(1.0, impactTime);
+    kickGain.gain.exponentialRampToValueAtTime(0.001, impactTime + 1.0);
+    kick.connect(kickGain); kickGain.connect(masterGain);
+    kick.start(impactTime); kick.stop(impactTime + 1.0);
+    
+    // Beautiful Ending Chord (Major 9 or Minor 9)
+    // Intervals relative to rootFreq
+    const intervals = isDark ? [1, 1.2, 1.5, 1.875] : [1, 1.25, 1.5, 1.875]; // Minor 7 vs Major 7
+    // Multiply root for higher octave
+    const chordRoot = rootFreq * 4; 
+    
+    intervals.forEach((ratio, i) => {
+        const osc = audioCtx.createOscillator();
+        osc.type = i === 0 ? 'triangle' : 'sine'; // Soft texture
+        osc.frequency.value = chordRoot * ratio;
+        
+        const g = audioCtx.createGain();
+        g.gain.setValueAtTime(0, impactTime);
+        g.gain.linearRampToValueAtTime(0.15, impactTime + 0.1); // Soft attack
+        g.gain.exponentialRampToValueAtTime(0.001, impactTime + 1.5); // Very short tail (1.5s total)
+        
+        const panner = audioCtx.createStereoPanner();
+        panner.pan.value = (i % 2 === 0 ? -0.4 : 0.4) * (i+1)/4; // Wide spread
+        
+        osc.connect(g); g.connect(panner); panner.connect(masterGain);
+        panner.connect(delayNode); // Add delay for space
+        
+        osc.start(impactTime); osc.stop(impactTime + 2.0); // Stop immediately after fade
+    });
+    
+    // Sparkle / Shimmer (High Freq Arp)
+    if(Math.random() > 0.3) {
+        for(let k=0; k<5; k++) {
+            const osc = audioCtx.createOscillator();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(chordRoot * 2 * (k+1), impactTime + k*0.1);
+            
+            const g = audioCtx.createGain();
+            g.gain.setValueAtTime(0, impactTime + k*0.1);
+            g.gain.linearRampToValueAtTime(0.05, impactTime + k*0.1 + 0.05);
+            g.gain.exponentialRampToValueAtTime(0.001, impactTime + k*0.1 + 1.0);
+            
+            osc.connect(g); g.connect(delayNode);
+            osc.start(impactTime + k*0.1); osc.stop(impactTime + k*0.1 + 2.0);
+        }
+    }
+
+    // START VISUAL SYNC
+    nextNoteTime = audioCtx.currentTime + 0.1;
+    requestAnimationFrame(scheduler);
+}
+
+// Instruments
+function playKick(t, heavy=false) {
+    const dur = 0.5 / playbackRate;
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.frequency.setValueAtTime(heavy?80:150, t);
+    o.frequency.exponentialRampToValueAtTime(0.01, t + dur*0.8);
+    g.gain.setValueAtTime(heavy?1.2:0.8, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur*0.8);
+    o.connect(g); g.connect(masterGain);
+    o.start(t); o.stop(t+dur);
+    trackAudioNode(o); // Track for cleanup
+    env.kick = 1.0;
+}
+
+function playPad(t, freq, dur, type='triangle', vol=0.1) {
+    dur = dur / playbackRate;
+    const o = audioCtx.createOscillator(); o.type = type; o.frequency.value = freq;
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol, t+1.0); // Slow attack
+    g.gain.linearRampToValueAtTime(vol, t+dur-1.0); // Sustain
+    g.gain.linearRampToValueAtTime(0, t+dur); // Slow release
+    o.connect(filterBus); 
+    o.start(t); o.stop(t+dur+0.1);
+    trackAudioNode(o); // Track for cleanup
+    env.mid = 0.5;
+}
+
+function playBass(t, freq, dur, type='sawtooth', cutoff=1000) {
+    dur = dur / playbackRate;
+    
+    // 1. Primary Oscillator
+    const o = audioCtx.createOscillator(); 
+    o.type = type; 
+    o.frequency.value = freq;
+    
+    // 2. Secondary Oscillator (Detuned for richness/melody)
+    const o2 = audioCtx.createOscillator(); 
+    o2.type = type;
+    // Detune saw/square for "Reese" effect, keep sine pure
+    o2.frequency.value = (type === 'sine') ? freq : freq * 1.01; 
+    
+    const f = audioCtx.createBiquadFilter(); 
+    f.type = 'lowpass'; 
+    f.frequency.setValueAtTime(cutoff, t); 
+    f.frequency.exponentialRampToValueAtTime(100, t+dur);
+    
+    const g = audioCtx.createGain();
+    // Smoother Envelope (Melodic feel)
+    g.gain.setValueAtTime(0, t); 
+    g.gain.linearRampToValueAtTime(0.35, t+0.04); // Slower attack
+    g.gain.linearRampToValueAtTime(0.3, t+dur*0.6); // Sustain
+    g.gain.exponentialRampToValueAtTime(0.001, t+dur);
+    
+    o.connect(f); 
+    o2.connect(f);
+    f.connect(g); 
+    g.connect(filterBus);
+    
+    o.start(t); o.stop(t+dur+0.1);
+    o2.start(t); o2.stop(t+dur+0.1);
+    
+    trackAudioNode(o); 
+    trackAudioNode(o2);
+    env.bass = 1.0;
+}
+
+function playSynth(t, freq, dur, type='square', vol=0.2) {
+    dur = dur / playbackRate;
+    const o = audioCtx.createOscillator(); o.type = type; o.frequency.value = freq;
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t+0.05); g.gain.exponentialRampToValueAtTime(0.001, t+dur);
+    o.connect(g); g.connect(filterBus); g.connect(delayNode);
+    o.start(t); o.stop(t+dur+0.1);
+    trackAudioNode(o); // Track for cleanup
+    env.mid = 1.0;
+}
+
+function playNoise(t, dur, vol=0.1) {
+    dur = dur / playbackRate;
+    const b = audioCtx.createBuffer(1, audioCtx.sampleRate*dur, audioCtx.sampleRate);
+    const d = b.getChannelData(0); for(let i=0; i<d.length; i++) d[i]=Math.random()*2-1;
+    const s = audioCtx.createBufferSource(); s.buffer=b;
+    const f = audioCtx.createBiquadFilter(); f.type='highpass'; f.frequency.value=5000;
+    const g = audioCtx.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t+dur);
+    s.connect(f); f.connect(g); g.connect(filterBus);
+    s.start(t); 
+    trackAudioNode(s); // Track for cleanup
+    env.high = 1.0;
+}
+
+function playLead(t, freq, dur, vol=0.2) {
+    dur = dur / playbackRate;
+    const o = audioCtx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = freq;
+    
+    // LFO Vibrato
+    const lfo = audioCtx.createOscillator(); lfo.frequency.value = 6;
+    const lfoG = audioCtx.createGain(); lfoG.gain.value = 8;
+    lfo.connect(lfoG); lfoG.connect(o.frequency);
+    lfo.start(t); lfo.stop(t+dur+0.1);
+    
+    // Filter Envelope (Pluck)
+    const f = audioCtx.createBiquadFilter(); f.type='lowpass';
+    f.frequency.setValueAtTime(800, t);
+    f.frequency.linearRampToValueAtTime(6000, t+0.05);
+    f.frequency.exponentialRampToValueAtTime(1000, t+dur);
+    
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol, t+0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, t+dur);
+    
+    o.connect(f); f.connect(g); g.connect(filterBus); g.connect(delayNode);
+    o.start(t); o.stop(t+dur+0.1);
+    
+    trackAudioNode(o); trackAudioNode(lfo);
+    env.mid = 1.0;
+}
+
+// --- SEQUENCER ---
+let playbackRate = 1.0;
+document.getElementById('speed-slider').addEventListener('input', e => {
+    playbackRate = parseFloat(e.target.value);
+    document.getElementById('speed-val').innerText = playbackRate.toFixed(1);
+});
+
+// CRT Toggle via 'C' Key & Hide UI via 'H'
+window.addEventListener('keydown', e => {
+    if(e.code === 'KeyC') {
+        useCRT = !useCRT;
+        document.body.classList.toggle('enable-crt', useCRT);
+    }
+    if(e.code === 'KeyH') {
+        // Only allow HUD toggle in GAME mode
+        if(visualPhase !== 'GAME' && visualPhase !== 'TRANSITION_TO_GAME') return;
+        
+        const hud = document.getElementById('hud');
+        if(hud.style.opacity === '0') {
+            hud.style.opacity = '1';
+            hud.style.pointerEvents = 'all';
+        } else {
+            hud.style.opacity = '0';
+            hud.style.pointerEvents = 'none';
+        }
+    }
+});
+
+// Mouse Wheel Zoom for Brain
+window.addEventListener('wheel', e => {
+    const d = e.deltaY || 0;
+    if(d === 0) return;
+    targetNeuralZoom += d * -0.001;
+    // Limit target zoom
+    targetNeuralZoom = Math.max(0.5, Math.min(5.0, targetNeuralZoom));
+});
+
+/* REMOVED SEEKING
+document.getElementById('progress-bg').addEventListener('click', e => {
+    if(!isPlaying || currentTrackId === -1) return;
+    const rect = e.target.getBoundingClientRect();
+    const pct = (e.clientX - rect.left) / rect.width;
+    const track = TRACKS[currentTrackId];
+    beatCount = Math.floor(pct * track.len);
+    beatCount = beatCount - (beatCount % 4); // Quantize to beat
+});
+*/
+
+function scheduler() {
+    // Keep loop running but do nothing if paused or no track
+    if(currentTrackId === -1 || (!isPlaying && !isPreviewing)) { 
+        requestAnimationFrame(scheduler); 
+        return; 
+    }
+    
+    const track = TRACKS[currentTrackId];
+    const baseSecPerBeat = 60.0 / track.bpm / 4; // 16th notes (Base)
+    const secPerBeat = baseSecPerBeat / playbackRate; // Adjusted for speed
+    const lookahead = 0.1;
+    
+    while(nextNoteTime < audioCtx.currentTime + lookahead) {
+        processBeat(beatCount, nextNoteTime, track);
+        nextNoteTime += secPerBeat;
+        beatCount++;
+        
+        // Preview Loop (short) or Full Track (long)
+        const limit = isPreviewing ? 32 : track.len;
+        if(beatCount >= limit) {
+            if(isPreviewing || true) { // Always loop for now (Infinite Playback)
+                if(isPreviewing) stopAllSounds(); // Fix infinite bass bug
+                beatCount = 0; 
+            }
+        }
+        
+        // UI Progress (Looping Visual)
+        if(!isPreviewing && beatCount%4===0) {
+            const pct = (beatCount/track.len)*100;
+            document.getElementById('progress-fill').style.width = pct + '%';
+            const totalSecs = Math.floor(beatCount * baseSecPerBeat);
+            const mins = Math.floor(totalSecs/60);
+            const secs = totalSecs%60;
+            document.getElementById('hud-time').innerText = `${mins}:${secs.toString().padStart(2,'0')}`;
+        }
+    }
+    requestAnimationFrame(scheduler);
+}
+
+function processBeat(b, t, track) {
+    const s = track.style;
+    
+    // Common Kick
+    if(b%4===0) playKick(t, (b%16===0));
+    
+    // --- GENRE LOGIC ---
+    if(s === 'grid') { // SYSTEM SHOCK
+        if(b%8===2) playBass(t, 55, 0.2, 'sawtooth', 800);
+        if(b%2===0) playNoise(t, 0.05, 0.05); // Hats
+        if(b%16===0) playSynth(t, 110, 0.5, 'square', 0.3);
+    }
+    else if(s === 'ether') { // DEEP ETHER
+        if(b%16===0) playBass(t, 40, 1.0, 'sine', 200);
+        if(b%8===0) playSynth(t, 330, 0.5, 'sine', 0.1);
+        if(Math.random()>0.8) playSynth(t, 880, 0.1, 'sine', 0.05); // Sparkles
+    }
+    else if(s === 'glitch') { // DATA HEIST
+        if(b%8===3 || (Math.random()>0.8 && b%2===0)) playKick(t, false);
+        if(Math.random()>0.7) playSynth(t, 1000+Math.random()*2000, 0.05, 'sawtooth', 0.1);
+        if(b%4===2) playNoise(t, 0.1, 0.15); // Snare
+    }
+    else if(s === 'void') { // VOID STATE
+        if(b%32===0) { playSynth(t, 55, 4.0, 'sawtooth', 0.3); playSynth(t, 110, 4.0, 'sawtooth', 0.2); }
+    }
+    else if(s === 'acid') { // ACID PROTOCOL
+        const notes = [110, 110, 220, 110, 165, 110, 110, 130];
+        if(b%2===0) playBass(t, notes[(b/2)%8], 0.15, 'sawtooth', 400 + Math.sin(b*0.1)*300);
+    }
+    else if(s === 'neural') { // NEURAL NET - 3 MINUTE PROGRESSION
+        const bar = Math.floor(b / 16);
+        const step = b % 16;
+        
+        // --- INSTRUMENTS ---
+        
+        // PADS (Intro, Break, Outro)
+        if(bar < 16 || (bar >= 64 && bar < 80) || bar >= 120) {
+            if(step === 0 && bar % 8 === 0) {
+                playPad(t, 55, 6.0, 'triangle', 0.2); // Low drone
+                playPad(t, 110, 6.0, 'sine', 0.1);
+                // SUB BASS LAYER (User request: "Very bassy")
+                playBass(t, 27.5, 6.0, 'sine', 150); 
+            }
+            if(Math.random() > 0.9 && step % 4 === 0) playNoise(t, 0.1, 0.05); // Random glitch
+        }
+        
+        // HI-HATS (Build, Drop, Climax)
+        if((bar >= 16 && bar < 64) || (bar >= 80 && bar < 120)) {
+            // Fast 16th notes
+            if(step % 2 === 0) playNoise(t, 0.03, 0.05 + (bar>=32?0.05:0)); 
+            // Open hat on off-beat
+            if(step === 10) playNoise(t, 0.1, 0.1);
+            
+            // GLITCH FILLS (Every 4 bars)
+            if(bar % 4 === 3 && step > 12) {
+                 if(Math.random() > 0.3) playNoise(t + Math.random()*0.1, 0.01, 0.15);
+                 if(Math.random() > 0.3) playNoise(t + Math.random()*0.1, 0.01, 0.15);
+            }
+        }
+        
+        // KICK & SNARE (Drop, Climax)
+        if((bar >= 32 && bar < 64) || (bar >= 96 && bar < 120)) {
+            // DnB Pattern: Kick on 0, 10. Snare on 4, 12.
+            if(step === 0) playKick(t, true);
+            if(step === 4 || step === 12) playNoise(t, 0.15, 0.2); // Snare
+            if(step === 10 || (bar >= 96 && step === 7)) playKick(t, false); // Ghost kick
+            
+            // Extra Snare fills
+            if(bar % 8 === 7 && step > 8 && step % 2 === 0) playNoise(t, 0.05, 0.15);
+        }
+        
+        // BASS (Drop, Climax) - MELODIC UPGRADE
+        if((bar >= 32 && bar < 64) || (bar >= 96 && bar < 120)) {
+             // Progression: Am -> F -> C -> G (Classic & Melodic)
+             const pStep = bar % 4;
+             let note = 55; // Am (A1)
+             if(pStep === 2) note = 43.65; // F (F1)
+             if(pStep === 3) note = 49.00; // G (G1)
+             
+             // Reese Bass (Long & Thick)
+             if(step === 0) playBass(t, note, 0.9, 'sawtooth', 800 + Math.sin(t*4)*300);
+             
+             // Melodic Response / Rhythm
+             if(step === 7 && bar%2===0) playBass(t, note * 1.5, 0.4, 'square', 1000); // Fifth
+             if(step === 14) playBass(t, note, 0.25, 'sawtooth', 1200); // Octave pulse
+             
+             // Neuro Stabs (Climax only)
+             if(bar >= 96 && step % 4 === 0) playBass(t, 110, 0.1, 'sawtooth', 2000);
+        }
+        
+        // ARPS (Build)
+        if((bar >= 16 && bar < 32) || (bar >= 80 && bar < 96)) {
+            const root = 440;
+            const notes = [root, root*1.2, root*1.5, root*1.8]; // Arpeggio
+            if(step % 2 === 0) {
+                const note = notes[(step/2 + bar)%4];
+                playSynth(t, note, 0.1, 'triangle', 0.1);
+            }
+        }
+        
+        // CLIMAX LEAD (Bar 96-120) - NEW
+        if(bar >= 96 && bar < 120) {
+             // Epic Pentatonic Melody
+             const scale = [440, 523.25, 587.33, 659.25, 783.99, 880]; // A Minor Pentatonic
+             const mStep = step % 8;
+             
+             // Rhythm: X . X X . X . . 
+             if(mStep === 0 || mStep === 2 || mStep === 3 || mStep === 5) {
+                 const nIdx = (bar + Math.floor(step/4)) % scale.length;
+                 // Add variety
+                 const note = scale[nIdx] * (Math.random()>0.8 ? 1.5 : 1.0);
+                 playLead(t, note, 0.2, 0.15);
+             }
+        }
+        
+        // BREAKDOWN ATMOSPHERE (Bar 64-80) - NEW
+        if(bar >= 64 && bar < 80) {
+             // Data Rain
+             if(Math.random() > 0.7) {
+                 playSynth(t, 2000 + Math.random()*2000, 0.05, 'sine', 0.05);
+             }
+        }
+        
+        // RISER (End of Build)
+        if((bar === 31 || bar === 95) && step === 0) {
+            playSynth(t, 220, 2.0, 'sawtooth', 0.2); 
+        }
+    }
+    else if(s === 'gravity') { // GRAVITY WELL
+        if(b%8===0) playBass(t, 55, 0.4, 'sawtooth', 2000); // Wobble
+        if(b%16===0) playSynth(t, 440, 0.5, 'triangle');
+    }
+    else if(s === 'flux') { // QUANTUM FLUX
+        if(Math.random()>0.5) playSynth(t, [440,554,659][Math.floor(Math.random()*3)], 0.1, 'sine');
+    }
+}
+
+// --- VISUAL ENGINE ---
+let particles = [];
+let introParticles = [];
+let neuralNodes = [];
+let neuralRotation = 0; // Rotation angle
+let neuralPitch = 0; // Vertical rotation
+let neuralZoom = 1.0; // Current smooth zoom
+let targetNeuralZoom = 1.0; // Target zoom from mouse wheel
+let useCRT = false;
+let gridY = 0;
+
+let neuralImpulses = []; // Particles travelling along synapses
+let activeAudioNodes = []; // Track active oscillators to stop them on track switch
+
+function trackAudioNode(node) {
+    activeAudioNodes.push(node);
+    node.onended = () => {
+        const i = activeAudioNodes.indexOf(node);
+        if(i > -1) activeAudioNodes.splice(i, 1);
+    };
+}
+
+function stopAllSounds() {
+    activeAudioNodes.forEach(n => {
+        try { n.stop(); } catch(e) {}
+        try { n.disconnect(); } catch(e) {}
+    });
+    activeAudioNodes = [];
+}
+
+function updateThemeColor(hex) {
+    document.documentElement.style.setProperty('--primary', hex);
+    
+    // Hex to RGB for opacity
+    let r=0, g=0, b=0;
+    if(hex.length === 7) {
+        r = parseInt(hex.slice(1,3), 16);
+        g = parseInt(hex.slice(3,5), 16);
+        b = parseInt(hex.slice(5,7), 16);
+    } else if(hex.length === 4) {
+        r = parseInt(hex[1]+hex[1], 16);
+        g = parseInt(hex[2]+hex[2], 16);
+        b = parseInt(hex[3]+hex[3], 16);
+    }
+    document.documentElement.style.setProperty('--primary-rgb', `${r}, ${g}, ${b}`);
+}
+
+let lastNeuralShapeColor = '';
+
+function generateNeuralTargets(reset = false) {
+    // 1. Choose a Random Shape Type
+    const shapes = ['sphere', 'cube', 'torus', 'cloud', 'shell', 'double', 'helix', 'ring'];
+    const shape = shapes[Math.floor(Math.random() * shapes.length)];
+    
+    // 2. Setup Nodes
+    const targetCount = 400; // Manageable count for smooth web
+    
+    if(reset) {
+        neuralNodes = [];
+        neuralImpulses = [];
+    }
+    
+    // Ensure we have enough nodes
+    while(neuralNodes.length < targetCount) {
+        neuralNodes.push({
+            x:0, y:0, z:0, 
+            baseX:0, baseY:0, baseZ:0, 
+            targetX:0, targetY:0, targetZ:0,
+            connections: [], pulse: 0, isHub: Math.random()>0.95, activity: 0
+        });
+    }
+    
+    // 3. Generate Positions
+    neuralNodes.forEach((n, i) => {
+        let tx=0, ty=0, tz=0;
+        
+        // Randomizers
+        const r1 = Math.random();
+        const r2 = Math.random();
+        const r3 = Math.random();
+        
+        switch(shape) {
+            case 'sphere':
+                // Solid Sphere
+                const theta = r1 * Math.PI * 2;
+                const phi = Math.acos(2 * r2 - 1);
+                const r = 100 * Math.cbrt(r3); // Uniform distribution
+                tx = r * Math.sin(phi) * Math.cos(theta);
+                ty = r * Math.sin(phi) * Math.sin(theta);
+                tz = r * Math.cos(phi);
+                break;
+                
+            case 'shell':
+                // Hollow Shell
+                const thetaS = r1 * Math.PI * 2;
+                const phiS = Math.acos(2 * r2 - 1);
+                const rS = 90 + r3 * 20;
+                tx = rS * Math.sin(phiS) * Math.cos(thetaS);
+                ty = rS * Math.sin(phiS) * Math.sin(thetaS);
+                tz = rS * Math.cos(phiS);
+                break;
+                
+            case 'cube':
+                // Cube
+                const s = 140;
+                tx = (r1 - 0.5) * s * 2;
+                ty = (r2 - 0.5) * s * 2;
+                tz = (r3 - 0.5) * s * 2;
+                break;
+                
+            case 'torus':
+                // Torus
+                const R = 90; const tube = 35;
+                const u = r1 * Math.PI * 2;
+                const v = r2 * Math.PI * 2;
+                tx = (R + tube * Math.cos(v)) * Math.cos(u);
+                ty = (R + tube * Math.cos(v)) * Math.sin(u);
+                tz = tube * Math.sin(v);
+                break;
+                
+            case 'ring':
+                // Flat Ring
+                const ang = r1 * Math.PI * 2;
+                const rad = 80 + r2 * 40;
+                tx = Math.cos(ang) * rad;
+                ty = (r3 - 0.5) * 20; // Flat
+                tz = Math.sin(ang) * rad;
+                break;
+                
+            case 'cloud':
+                // Gaussian Cloud
+                const randG = () => (Math.random()+Math.random()+Math.random()+Math.random()-2)/2; // approx normal
+                tx = randG() * 100;
+                ty = randG() * 100;
+                tz = randG() * 100;
+                break;
+                
+            case 'double':
+                // Two Spheres
+                const side = i % 2 === 0 ? -70 : 70;
+                const thetaD = r1 * Math.PI * 2;
+                const phiD = Math.acos(2 * r2 - 1);
+                const rD = 50 * Math.cbrt(r3);
+                tx = side + rD * Math.sin(phiD) * Math.cos(thetaD);
+                ty = rD * Math.sin(phiD) * Math.sin(thetaD);
+                tz = rD * Math.cos(phiD);
+                break;
+                
+            case 'helix':
+                // DNA Helix
+                const h = (r1 - 0.5) * 350;
+                const rot = h * 0.05 + (i%2 * Math.PI); // Double helix
+                const radius = 60;
+                tx = Math.cos(rot) * radius + (r2-0.5)*20;
+                ty = h;
+                tz = Math.sin(rot) * radius + (r3-0.5)*20;
+                break;
+        }
+        
+        n.targetX = tx;
+        n.targetY = ty;
+        n.targetZ = tz;
+        
+        if(reset) {
+            n.baseX = tx; n.baseY = ty; n.baseZ = tz;
+        }
+    });
+    
+    // 4. Re-Wire (Connect neighbors in TARGET space)
+    neuralNodes.forEach(n => n.connections = []);
+    
+    // Simple Proximity Wiring
+    for(let i=0; i<neuralNodes.length; i++) {
+        const n1 = neuralNodes[i];
+        const candidates = [];
+        
+        for(let j=i+1; j<neuralNodes.length; j++) {
+            const n2 = neuralNodes[j];
+            const dx = n1.targetX - n2.targetX;
+            const dy = n1.targetY - n2.targetY;
+            const dz = n1.targetZ - n2.targetZ;
+            const distSq = dx*dx + dy*dy + dz*dz;
+            
+            // Connection Distance
+            if(distSq < 2500) { // 50 units
+                candidates.push({idx: j, d: distSq});
+            }
+        }
+        
+        candidates.sort((a,b) => a.d - b.d);
+        // Reduced connectivity for cleaner look
+        const limit = n1.isHub ? 5 : 2; 
+        
+        for(let k=0; k<Math.min(limit, candidates.length); k++) {
+            const n2Idx = candidates[k].idx;
+            n1.connections.push(n2Idx);
+            neuralNodes[n2Idx].connections.push(i);
+        }
+    }
+}
+
+function initNeuralNetwork() {
+    generateNeuralTargets(true);
+}
+
+function draw() {
+    if(visualPhase === 'BOOT') {
+        // BOOT ANIMATION: GRAVITY VORTEX
+        // Synced with Audio (Impact at 3.5s = ~210 frames)
+        
+        ctx.fillStyle = '#000'; 
+        ctx.fillRect(0,0,width,height);
+        
+        bootFrame++;
+        const impactFrame = 210;  // 3.5s @ 60fps
+        const endFrame = 330;    // ~5.5s Total
+        
+        // Initialize Particles with Z-axis
+        if(introParticles.length === 0) {
+            for(let i=0; i<500; i++) {
+                introParticles.push({
+                    x: (Math.random()-0.5)*width*3, // Wider spread
+                    y: (Math.random()-0.5)*height*3,
+                    z: Math.random()*2000, 
+                    col: Math.random() > 0.5 ? '#fff' : (Math.random()>0.5 ? '#0f0' : '#0ff'),
+                    size: Math.random() * 3,
+                    angleOffset: Math.random() * Math.PI * 2,
+                    isStreak: Math.random() > 0.8 // 20% are hyperspace lines
+                });
+            }
+        }
+        
+        const fov = 300;
+        
+        // PHASE 1: IMPLOSION (0s - 2.5s)
+        if(bootFrame <= impactFrame) {
+            const progress = bootFrame / impactFrame; // 0 to 1
+            const suction = Math.pow(progress, 4) * 150; // Stronger, faster pull
+            const rotation = progress * Math.PI * 2; // Spiral Rotation
+            
+            introParticles.forEach(p => {
+                // Spiral Physics
+                const cos = Math.cos(rotation * 0.05);
+                const sin = Math.sin(rotation * 0.05);
+                
+                // Rotate Position
+                let rx = p.x * cos - p.y * sin;
+                let ry = p.x * sin + p.y * cos;
+                
+                // Suction
+                p.z -= (10 + suction);
+                p.x *= 0.98; p.y *= 0.98; // Converge
+                
+                // Reset if passed camera
+                if(p.z < -fov) p.z = 2000;
+                
+                // 3D Projection
+                const scale = fov / (fov + p.z);
+                const x2d = cx + rx * scale;
+                const y2d = cy + ry * scale;
+                
+                // Hyperspace Lines (Star Wars Style)
+                if(p.isStreak && progress > 0.5) {
+                    const trailLen = suction * scale * 2;
+                    const tx = cx + rx * scale * (1.0 + trailLen*0.001); // Fake trail projection
+                    const ty = cy + ry * scale * (1.0 + trailLen*0.001);
+                    
+                    ctx.strokeStyle = p.col;
+                    ctx.lineWidth = p.size * scale;
+                    ctx.beginPath(); ctx.moveTo(x2d, y2d); ctx.lineTo(tx, ty); ctx.stroke();
+                } else {
+                    // Dots
+                    ctx.fillStyle = p.col;
+                    ctx.beginPath(); ctx.arc(x2d, y2d, p.size * scale, 0, Math.PI*2); ctx.fill();
+                }
+            });
+            
+            // Singularity Core
+            const coreSize = Math.pow(progress, 3) * 50;
+            ctx.fillStyle = '#fff';
+            ctx.shadowBlur = 30; ctx.shadowColor = '#fff';
+            ctx.beginPath(); ctx.arc(cx, cy, coreSize, 0, Math.PI*2); ctx.fill();
+            ctx.shadowBlur = 0;
+            
+            // Text Progress
+            ctx.fillStyle = '#fff';
+            ctx.font = '20px "Exo 2"';
+            ctx.textAlign = 'center';
+            ctx.fillText(`ЗАГРУЗКА СИСТЕМЫ: ${(progress*90).toFixed(0)}%`, cx, height - 100);
+            
+            ctx.fillStyle = '#333'; ctx.fillRect(cx - 150, height - 80, 300, 4);
+            ctx.fillStyle = '#0f0'; ctx.fillRect(cx - 150, height - 80, 300 * progress, 4);
+        }
+        
+        // PHASE 2: EXPLOSION (2.5s - 4.5s)
+        else {
+            const p2 = (bootFrame - impactFrame) / (endFrame - impactFrame); // 0 to 1
+            const blast = Math.pow(p2, 0.5) * 6000; 
+            
+            // Flash
+            if(bootFrame === impactFrame + 1) {
+                 ctx.fillStyle = '#fff'; ctx.fillRect(0,0,width,height);
+            }
+            
+            introParticles.forEach(p => {
+                // Push OUT
+                p.z += (50 + blast * 0.15); 
+                
+                const scale = fov / (fov + p.z);
+                const x2d = cx + p.x * scale;
+                const y2d = cy + p.y * scale;
+                
+                ctx.fillStyle = p.col;
+                ctx.beginPath(); ctx.arc(x2d, y2d, scale*5, 0, Math.PI*2); ctx.fill();
+            });
+            
+            // Shockwave Ring
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 200 * (1-p2);
+            ctx.beginPath(); ctx.arc(cx, cy, blast * 0.3, 0, Math.PI*2); ctx.stroke();
+            
+            // Text Fade Out
+            ctx.globalAlpha = Math.max(0, 1 - p2*5);
+            ctx.fillStyle = '#fff';
+            ctx.font = '20px "Exo 2"';
+            ctx.textAlign = 'center';
+            ctx.fillText(`ЗАГРУЗКА СИСТЕМЫ: 100%`, cx, height - 100);
+            ctx.fillStyle = '#0f0'; ctx.fillRect(cx - 150, height - 80, 300, 4);
+            ctx.globalAlpha = 1;
+        }
+
+        // CRT SCANLINE EFFECT (DISABLED)
+        // if(useCRT) {
+        //     ctx.fillStyle = 'rgba(0,0,0,0.1)';
+        //     for(let y=0; y<height; y+=4) {
+        //         ctx.fillRect(0, y, width, 1);
+        //     }
+        // }
+
+        if(bootFrame > endFrame) {
+            visualPhase = 'RUNNING'; 
+            initMenu();
+            
+            // TRIGGER WHEEL SLIDE-IN
+            const menu = document.getElementById('menu-container');
+            menu.style.transition = 'none'; 
+            menu.style.transform = 'translateX(100%)'; 
+            
+            requestAnimationFrame(() => {
+                requestAnimationFrame(() => {
+                    menu.style.transition = 'transform 1.0s cubic-bezier(0.19, 1, 0.22, 1)'; // Slightly faster
+                    menu.style.transform = 'translateX(0)';
+                });
+            });
+            
+            const overlay = document.getElementById('overlay-start');
+            if(overlay) overlay.remove();
+        }
+        return;
+    }
+    
+    if(visualPhase === 'TRANSITION_TO_GAME') {
+        // SCENE TRANSITION: IMPLOSION -> EXPLOSION
+        ctx.fillStyle = 'rgba(0,0,0,0.1)';
+        ctx.fillRect(0,0,width,height);
+        
+        const t = (frame - transitionStartFrame); 
+        
+        // Determine Start Color for Transition (Match Intro)
+        let centerColor = TRACKS[currentTrackId].color;
+        if(TRACKS[currentTrackId].style === 'neural') centerColor = '#0088ff'; // Blue Intro
+        
+        // Accelerated Transition (0.6s Implosion)
+        const implosionDur = 36; // 0.6s
+        
+        if(t < implosionDur) {
+            // Implosion (Gathering energy)
+            const prog = t / implosionDur;
+            const r = 1000 * (1 - Math.pow(prog, 0.5)); // Fast suck
+            
+            // Revert to Single Circle (User requested "old style", no white circles)
+            ctx.lineWidth = 50;
+            ctx.strokeStyle = centerColor;
+            ctx.beginPath(); ctx.arc(cx, cy, Math.max(0, r), 0, Math.PI*2); ctx.stroke();
+            
+            // Vacuum particles sucking in (colored)
+            for(let i=0; i<20; i++) {
+                 const a = Math.random()*Math.PI*2;
+                 const d = 200 + Math.random()*800;
+                 const d_now = d * (1 - prog);
+                 ctx.fillStyle = centerColor;
+                 ctx.fillRect(cx + Math.cos(a)*d_now, cy + Math.sin(a)*d_now, 3, 3);
+            }
+            
+        } else if(t < implosionDur + 60) {
+            // Explosion
+            const progress = (t - implosionDur)/60;
+            const r = Math.pow(progress, 2) * 2000; // Accel out
+            
+            ctx.fillStyle = centerColor;
+            ctx.beginPath();
+            ctx.arc(cx, cy, r, 0, Math.PI*2);
+            ctx.fill();
+            
+            // Flash
+            if(t===implosionDur+1) {
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(0,0,width,height);
+            }
+        } else {
+                    visualPhase = 'GAME';
+                    
+                    // IMMEDIATE AUDIO START (No Delays)
+                    
+                    // 1. Show HUD
+                    const hud = document.getElementById('hud');
+                    hud.style.opacity = 1;
+                    
+                    // Clear manual overrides to allow CSS variables to work
+                    hud.style.borderColor = '';
+                    hud.style.boxShadow = '';
+                    hud.style.background = '';
+                    document.getElementById('progress-fill').style.background = '';
+                    document.getElementById('progress-fill').style.boxShadow = '';
+                    
+                    // Set initial color (will be updated by draw loop for neural)
+                    updateThemeColor(TRACKS[currentTrackId].color);
+                    
+                    document.getElementById('hud-status').innerHTML = `ИГРАЕТ: ${TRACKS[currentTrackId].name} <span style="margin-left:20px; font-size:0.7em; opacity:0.7;">[ESC] МЕНЮ</span>`;
+                    document.getElementById('hud-status').style.pointerEvents = "auto";
+                    
+                    // 2. Start Audio IMMEDIATELY
+                    // RESET PLAYBACK STATE COMPLETELY
+                    isPlaying = true;
+                    beatCount = 0; // Force reset beat count
+                    resetSequencer(); // Reset env and other counters
+                    
+                    if(masterGain) {
+                        masterGain.gain.setValueAtTime(0.5, audioCtx.currentTime); 
+                    }
+                    nextNoteTime = audioCtx.currentTime + 0.1; 
+                    // requestAnimationFrame(scheduler); // Removed duplicate loop trigger
+                    
+                    particles = []; // Reset particles for new track
+                    if(TRACKS[currentTrackId].style === 'neural') {
+                        initNeuralNetwork();
+                    }
+                    
+                    // RESET CONTEXT PROPERTIES (Fix for track animation glitch)
+                    ctx.lineWidth = 1;
+                    ctx.shadowBlur = 0;
+                    ctx.globalAlpha = 1;
+                    ctx.strokeStyle = TRACKS[currentTrackId].color;
+                    ctx.fillStyle = TRACKS[currentTrackId].color;
+            }
+        return;
+    }
+
+    if(currentTrackId === -1 && !isPreviewing) {
+        // IDLE VISUAL
+        ctx.fillStyle = 'rgba(0,0,0,0.1)'; ctx.fillRect(0,0,width,height);
+        ctx.fillStyle = '#222';
+        for(let i=0; i<50; i++) {
+            ctx.fillRect(Math.random()*width, Math.random()*height, 2, 2);
+        }
+        return;
+    }
+    
+    const track = TRACKS[currentTrackId];
+    const s = track.style;
+    const col = track.color;
+    
+    if(s === 'grid') { // SYSTEM SHOCK
+        ctx.fillStyle = 'rgba(20,0,0,0.2)'; ctx.fillRect(0,0,width,height);
+        ctx.strokeStyle = col; ctx.lineWidth = 2;
+        gridY = (gridY + 5 + env.kick*10)%50;
+        ctx.beginPath();
+        for(let x=0; x<width; x+=50) { ctx.moveTo(x,0); ctx.lineTo(x,height); }
+        for(let y=gridY; y<height; y+=50) { ctx.moveTo(0,y); ctx.lineTo(width,y); }
+        ctx.stroke();
+        if(env.kick>0.5) { ctx.fillStyle=col; ctx.fillRect(0,0,width,height); }
+    }
+    else if(s === 'ether') { // DEEP ETHER
+        ctx.fillStyle = 'rgba(0,10,20,0.1)'; ctx.fillRect(0,0,width,height);
+        if(particles.length < 100) particles.push({x:Math.random()*width, y:height, vy:Math.random()*2+1});
+        ctx.fillStyle = col;
+        particles.forEach(p => {
+            p.y -= p.vy + env.bass*2;
+            if(p.y < 0) p.y = height;
+            ctx.beginPath(); ctx.arc(p.x, p.y, Math.random()*3, 0, Math.PI*2); ctx.fill();
+        });
+    }
+    else if(s === 'glitch') { // DATA HEIST
+        if(Math.random()>0.8) {
+            ctx.fillStyle = col; ctx.fillRect(0,0,width,height);
+        } else {
+            ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(0,0,width,height);
+        }
+        ctx.fillStyle = '#fff';
+        const h = Math.random()*height;
+        ctx.fillRect(Math.random()*width, h, 100, 2);
+    }
+    else if(s === 'void') { // VOID STATE
+        ctx.fillStyle = 'rgba(0,0,0,0.05)'; ctx.fillRect(0,0,width,height);
+        ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; // Explicit width
+        ctx.beginPath(); ctx.arc(cx, cy, 100 + env.bass*100, 0, Math.PI*2); ctx.stroke();
+    }
+    else if(s === 'acid') { // ACID PROTOCOL
+        ctx.fillStyle = 'rgba(0,0,0,0.2)'; ctx.fillRect(0,0,width,height);
+        ctx.strokeStyle = col; ctx.lineWidth = 5;
+        ctx.beginPath();
+        for(let i=0; i<width; i+=10) {
+            ctx.lineTo(i, cy + Math.sin(i*0.01 + frame*0.1)*100 + Math.random()*env.mid*50);
+        }
+        ctx.stroke();
+    }
+    else if(s === 'neural') { // NEURAL NET - UPGRADED WOW VERSION
+        if(neuralNodes.length === 0) initNeuralNetwork();
+        
+        // Determine Phase & Visuals
+        const bar = Math.floor(beatCount / 16);
+        let rotSpeed = 0.003;
+        let baseScale = 2.8;
+        let mainCol = col;
+        let pulseIntensity = 0.05;
+        
+        // Random Color Logic (Consistent per Phase)
+        // We use a pseudo-random hash of the bar count to keep it stable but random per phase
+        const phaseHash = (bar * 9301 + 49297) % 233280;
+        const randomHue = phaseHash % 360;
+        const randomColor = `hsl(${randomHue}, 100%, 50%)`;
+        
+        // Convert HSL to Hex for updateThemeColor (Simple approx or just use HSL if supported)
+        // updateThemeColor supports Hex. Let's stick to Hex for compatibility or update updateThemeColor?
+        // Actually, let's just use HSL strings, they work in canvas.
+        // But updateThemeColor parses HEX to RGB for opacity. We need a helper or just override.
+        // Let's use a Hex generator for simplicity to keep the rest of the system happy.
+        
+        function hslToHex(h, s, l) {
+            l /= 100;
+            const a = s * Math.min(l, 1 - l) / 100;
+            const f = n => {
+                const k = (n + h / 30) % 12;
+                const color = l - a * Math.max(Math.min(k - 3, 9 - k, 1), -1);
+                return Math.round(255 * color).toString(16).padStart(2, '0');
+            };
+            return `#${f(0)}${f(8)}${f(4)}`;
+        }
+        
+        const randomHex = hslToHex(randomHue, 100, 50);
+
+        if(bar < 16) { // INTRO
+            mainCol = randomHex; // Random!
+            rotSpeed = 0.001;
+        } else if(bar < 32) { // BUILD
+            mainCol = randomHex;
+            rotSpeed = 0.005;
+        } else if(bar < 64) { // DROP
+            mainCol = randomHex;
+            rotSpeed = 0.01;
+            baseScale = 3.0;
+            pulseIntensity = 0.1;
+        } else if(bar < 80) { // BREAK
+            mainCol = randomHex;
+            rotSpeed = 0.002;
+            baseScale = 2.5;
+        } else if(bar < 96) { // BUILD 2
+            mainCol = randomHex;
+            rotSpeed = 0.008;
+        } else if(bar < 120) { // CLIMAX
+            mainCol = randomHex;
+            rotSpeed = 0.02;
+            baseScale = 3.2;
+            pulseIntensity = 0.2;
+        } else { // OUTRO
+            mainCol = randomHex;
+            rotSpeed = 0.001;
+        }
+
+        // Background: Deep Dark
+        ctx.fillStyle = 'rgba(5, 2, 10, 0.3)'; 
+        ctx.fillRect(0,0,width,height);
+
+        // --- NEURAL DUST (Background Context) ---
+        // Create illusion of depth/void
+        ctx.fillStyle = 'rgba(100, 200, 255, 0.1)';
+        for(let i=0; i<20; i++) {
+            const dx = Math.random()*width;
+            const dy = (frame*2 + Math.random()*height)%height;
+            const sz = Math.random()*2;
+            ctx.fillRect(dx, dy, sz, sz);
+        }
+        
+        // Rotation & Beat
+        neuralRotation += rotSpeed;
+        const beat = env.kick;
+        
+        // Smooth Zoom Interpolation
+        if(isNaN(targetNeuralZoom)) targetNeuralZoom = 1.0;
+        neuralZoom += (targetNeuralZoom - neuralZoom) * 0.1;
+        
+        const scale = (baseScale + beat * 0.4) * neuralZoom; 
+        
+        // UI COLOR SYNC
+        updateThemeColor(mainCol);
+        
+        // SHAPE MORPH TRIGGER
+        if(mainCol !== lastNeuralShapeColor) {
+            // Don't morph on very first frame if we just initialized (optional, but good for stability)
+            if(lastNeuralShapeColor !== '') {
+                 generateNeuralTargets(false);
+            } else {
+                 // First run, just set the color so we don't trigger immediately
+                 lastNeuralShapeColor = mainCol;
+            }
+            lastNeuralShapeColor = mainCol;
+        }
+        
+        // 3D Projection
+        const cosY = Math.cos(neuralRotation);
+        const sinY = Math.sin(neuralRotation);
+        const cosX = Math.cos(neuralPitch);
+        const sinX = Math.sin(neuralPitch);
+        
+        neuralNodes.forEach(n => {
+            // Smooth Interpolation
+            n.baseX += (n.targetX - n.baseX) * 0.05;
+            n.baseY += (n.targetY - n.baseY) * 0.05;
+            n.baseZ += (n.targetZ - n.baseZ) * 0.05;
+            
+            // Rotate Y (Yaw)
+            let x1 = n.baseX * cosY - n.baseZ * sinY;
+            let z1 = n.baseX * sinY + n.baseZ * cosY;
+            let y1 = n.baseY;
+
+            // Rotate X (Pitch)
+            let y2 = y1 * cosX - z1 * sinX;
+            let z2 = y1 * sinX + z1 * cosX;
+            let x2 = x1;
+            
+            // Beat Distortion (Expansion)
+            x2 *= (1 + beat*pulseIntensity);
+            y2 *= (1 + beat*pulseIntensity);
+            z2 *= (1 + beat*pulseIntensity);
+            
+            // Project
+            const fov = 400;
+            const perspective = fov / (fov + z2 + 600);
+            n.x = cx + x2 * perspective * scale;
+            n.y = cy + y2 * perspective * scale;
+            n.projScale = perspective;
+            n.z = z2;
+            
+            // Decay activity
+            n.activity *= 0.92; // Slower decay
+            n.pulse *= 0.9;
+        });
+        
+        
+        // Spawn Impulses - MORE ACTION
+        // Burst on kick/snare
+        const spawnRate = 0.4 + env.high * 0.6 + (beat>0.5 ? 0.9 : 0);
+        if(Math.random() < spawnRate) {
+            const start = neuralNodes[Math.floor(Math.random()*neuralNodes.length)];
+            if(start.connections.length) {
+                const end = neuralNodes[start.connections[Math.floor(Math.random()*start.connections.length)]];
+                neuralImpulses.push({
+                    from: start, to: end, p: 0, 
+                    speed: 0.05 + Math.random()*0.05,
+                    trail: [] // For tail effect
+                });
+            }
+        }
+        
+        // Draw Connections (Web)
+        ctx.lineWidth = 0.5;
+        ctx.strokeStyle = mainCol; // Dynamic Color
+        ctx.globalAlpha = 0.15; // Slightly more visible web
+        ctx.beginPath();
+        neuralNodes.forEach(n => {
+            // Optimization: Only draw if close to front or active
+            if(n.z > -100 || n.activity > 0.01) {
+                n.connections.forEach(ci => {
+                    const n2 = neuralNodes[ci];
+                    ctx.moveTo(n.x, n.y); ctx.lineTo(n2.x, n2.y);
+                });
+            }
+        });
+        ctx.stroke();
+        
+        // Draw Active Connections (Brighter)
+        ctx.globalAlpha = 0.8;
+        ctx.strokeStyle = '#fff';
+        ctx.beginPath();
+        neuralNodes.forEach(n => {
+            if(n.activity > 0.1) {
+                 n.connections.forEach(ci => {
+                     const n2 = neuralNodes[ci];
+                     // Only draw if neighbor also active or just triggered
+                     if(neuralNodes[ci].activity > 0.1) {
+                         ctx.moveTo(n.x, n.y); ctx.lineTo(n2.x, n2.y);
+                     }
+                 });
+            }
+        });
+        ctx.stroke();
+        
+        // Impulses (Particles)
+        ctx.globalCompositeOperation = 'lighter';
+        for(let i=neuralImpulses.length-1; i>=0; i--) {
+            const imp = neuralImpulses[i];
+            imp.p += imp.speed;
+            
+            // Current Pos
+            const ix = imp.from.x + (imp.to.x - imp.from.x) * imp.p;
+            const iy = imp.from.y + (imp.to.y - imp.from.y) * imp.p;
+            
+            // Trail
+            if(!imp.trail) imp.trail = [];
+            imp.trail.push({x: ix, y: iy});
+            if(imp.trail.length > 8) imp.trail.shift(); // Longer trails
+            
+            // Draw Trail
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 3 * imp.from.projScale;
+            ctx.beginPath();
+            if(imp.trail.length > 1) {
+                ctx.moveTo(imp.trail[0].x, imp.trail[0].y);
+                for(let t=1; t<imp.trail.length; t++) ctx.lineTo(imp.trail[t].x, imp.trail[t].y);
+                ctx.stroke();
+            }
+            
+            // Head (Glow)
+            const sz = 6 * imp.from.projScale;
+            ctx.fillStyle = mainCol; 
+            ctx.beginPath(); ctx.arc(ix, iy, sz*2, 0, Math.PI*2); ctx.fill(); // Glow
+            ctx.fillStyle = '#fff';
+            ctx.beginPath(); ctx.arc(ix, iy, sz, 0, Math.PI*2); ctx.fill(); // Core
+            
+            // Arrival
+            if(imp.p >= 1) {
+                imp.to.pulse = 1.0;
+                imp.to.activity = 1.0;
+                // Chain Reaction
+                if(Math.random() > 0.4 && imp.to.connections.length) {
+                    const next = neuralNodes[imp.to.connections[Math.floor(Math.random()*imp.to.connections.length)]];
+                    neuralImpulses.push({
+                        from: imp.to, to: next, p: 0, speed: imp.speed, trail: []
+                    });
+                }
+                neuralImpulses.splice(i, 1);
+            }
+        }
+        
+        // Draw Nodes
+        neuralNodes.forEach(n => {
+            // Optimization: Z-Culling
+            if(n.z > -200) {
+                const size = (n.isHub ? 4 : 2) * n.projScale * (1 + n.pulse);
+                const alpha = 0.4 + n.pulse;
+                
+                // Active nodes turn white, Hubs are pink/special
+                let fill = mainCol;
+                if(n.activity > 0.3) fill = '#ffffff';
+                else if(n.isHub) fill = '#ff88ff';
+                
+                ctx.fillStyle = fill;
+                ctx.globalAlpha = Math.min(1, alpha);
+                ctx.beginPath(); ctx.arc(n.x, n.y, size, 0, Math.PI*2); ctx.fill();
+                
+                // Glow for hubs or active nodes
+                if(n.isHub || n.pulse > 0.1) {
+                    ctx.shadowBlur = 15; ctx.shadowColor = fill;
+                    ctx.fillStyle = '#fff';
+                    ctx.beginPath(); ctx.arc(n.x, n.y, size*0.8, 0, Math.PI*2); ctx.fill();
+                    ctx.shadowBlur = 0;
+                }
+            }
+        });
+
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = 1;
+    }
+    else if(s === 'gravity') { // GRAVITY WELL
+        ctx.fillStyle = 'rgba(0,0,0,0.15)'; ctx.fillRect(0,0,width,height);
+        ctx.fillStyle = col;
+        if(particles.length < 200) {
+            particles.push({
+                x:Math.random()*width, y:Math.random()*height, 
+                vx:Math.random()-0.5, vy:Math.random()-0.5, mass: Math.random()*3
+            });
+        }
+        
+        // Kick shockwave
+        if(env.kick > 0.8) {
+            ctx.strokeStyle = col; ctx.lineWidth = 5;
+            ctx.beginPath(); ctx.arc(mouse.x, mouse.y, frame%50 * 10, 0, Math.PI*2); ctx.stroke();
+        }
+
+        particles.forEach(p => {
+            const dx = mouse.x - p.x; const dy = mouse.y - p.y;
+            const dist = Math.sqrt(dx*dx + dy*dy);
+            const force = (500 + env.bass*1000) / (dist*dist + 100);
+            p.vx += (dx/dist) * force; p.vy += (dy/dist) * force;
+            p.vx *= 0.98; p.vy *= 0.98; // Friction
+            p.x += p.vx; p.y += p.vy;
+            const size = p.mass * (1 + env.mid);
+            ctx.fillRect(p.x, p.y, size, size);
+        });
+    }
+    else if(s === 'flux') { // QUANTUM FLUX
+        ctx.fillStyle = 'rgba(10, 0, 20, 0.3)'; ctx.fillRect(0,0,width,height);
+        
+        // Spawn particles
+        if(particles.length < 50) {
+            particles.push({
+                theta: Math.random()*Math.PI*2, r: Math.random()*300, 
+                speed: (Math.random()-0.5)*0.05
+            });
+        }
+        
+        const maxDist = 100 + env.bass * 200;
+
+        particles.forEach((p, i) => {
+            p.theta += p.speed;
+            p.r += Math.sin(frame*0.01 + i)*2;
+            const x = cx + Math.cos(p.theta) * p.r * 2; // Wide
+            const y = cy + Math.sin(p.theta) * p.r;
+            
+            ctx.fillStyle = '#fff'; ctx.fillRect(x,y,2,2);
+            
+            // Connections
+            particles.forEach((p2, j) => {
+                if(i===j) return;
+                if(Math.abs(i-j) < 5) {
+                    const x2 = cx + Math.cos(p2.theta) * p2.r * 2;
+                    const y2 = cy + Math.sin(p2.theta) * p2.r;
+                    const dist = Math.hypot(x-x2, y-y2);
+                    if(dist < maxDist) {
+                        ctx.beginPath(); ctx.strokeStyle = col;
+                        ctx.globalAlpha = 1 - (dist/maxDist);
+                        ctx.lineWidth = 1;
+                        ctx.moveTo(x,y); ctx.lineTo(x2,y2);
+                        ctx.stroke();
+                    }
+                }
+            });
+        });
+        ctx.globalAlpha = 1;
+    }
+}
+
+function animate() {
+    requestAnimationFrame(animate);
+    frame++;
+    env.kick *= 0.9; env.bass *= 0.9; env.mid *= 0.9; env.high *= 0.8;
+    draw();
+    if(visualPhase === 'RUNNING') updateScroll();
+}
+
+// --- MENU SYSTEM ---
+let scrollIndex = 0;
+let scrollVelocity = 0;
+let transitionStartFrame = 0;
+
+function initMenu() {
+    const list = document.getElementById('track-scroll');
+    list.innerHTML = ''; // Clear existing
+    
+    TRACKS.forEach((t, i) => {
+        const el = document.createElement('div');
+        el.className = 'track-card';
+        el.id = `card-${i}`;
+        el.innerHTML = `
+            <div class="card-img" style="color:${t.color}">${t.icon}</div>
+            <div class="card-info">
+                <div class="card-title">${t.name}</div>
+                <div class="card-meta">${t.bpm} BPM // ${Math.floor(((t.len/4/t.bpm)*60)/60)}:${Math.floor(((t.len/4/t.bpm)*60)%60).toString().padStart(2,'0')}</div>
+            </div>
+        `;
+        
+        // HOVER: Preview (Debounced slightly or immediate check)
+        el.addEventListener('mouseenter', () => {
+            if(isPlaying) return; 
+            if(visualPhase !== 'RUNNING') return;
+            previewTrack(i);
+        });
+        
+        // LEAVE: Stop Preview
+        el.addEventListener('mouseleave', () => {
+             if(isPreviewing && currentTrackId === i) {
+                 stopAllSounds();
+                 isPreviewing = false;
+                 document.getElementById(`card-${i}`).classList.remove('active');
+                 // Reset info panel opacity? Maybe keep it visible? 
+                 // Keeping it visible is fine, or fade it out?
+                 // Let's keep it visible as "last selected"
+             }
+        });
+        
+        // CLICK: Full Play
+        el.addEventListener('click', () => {
+            if(visualPhase === 'RUNNING') playFullTrack(i);
+        });
+        
+        list.appendChild(el);
+    });
+    
+    // Mouse Wheel Scroll (Inertia)
+    const container = document.getElementById('menu-container');
+    // Remove old listener if exists? (Not easy in raw JS without reference, but initMenu called once usually or after reset)
+    // We'll just add a new one, but to be safe, let's replace the element to clear listeners or just assume it's fine.
+    // Actually initMenu is called after Boot.
+    
+    container.onwheel = e => {
+         // Just add to velocity
+         // Reduced sensitivity significantly
+         scrollVelocity += e.deltaY * 0.002;
+     };
+
+     // Global Key Listener for ESC
+     window.onkeydown = e => {
+         if(e.key === 'Escape') resetUI();
+     };
+     
+    // START CENTERED
+    scrollIndex = Math.floor(TRACKS.length / 2);
+    
+     updateScroll();
+}
+
+function updateScroll() {
+    // Inertia Physics
+    scrollIndex += scrollVelocity;
+    scrollVelocity *= 0.85; // Increased Friction (was 0.92) - stops faster
+    
+    // Bounds (Elastic or Hard?)
+    // Hard clamp for now to keep it simple, or soft bounce?
+    // User wants "smooth".
+    if(scrollIndex < -1) { scrollIndex = -1; scrollVelocity = 0; }
+    if(scrollIndex > TRACKS.length) { scrollIndex = TRACKS.length; scrollVelocity = 0; }
+    
+    const radius = 600; // Radius of the wheel
+    const centerX = 400; // Offset to the right
+    
+    TRACKS.forEach((t, i) => {
+        const el = document.getElementById(`card-${i}`);
+        if(!el) return;
+        
+        const offset = i - scrollIndex;
+        // Limit visible range for performance/logic
+        if(Math.abs(offset) > 6) {
+            el.style.display = 'none';
+            return;
+        }
+        el.style.display = 'flex';
+        
+        // Calculate Radial Position
+        const angleDeg = offset * 18; // 18 degrees per item
+        const angleRad = angleDeg * Math.PI / 180;
+        
+        // Better Radial:
+        // x = -cos(angle) * R
+        // y = sin(angle) * R
+        // const R = 800;
+        const finalX = -Math.cos(angleRad * 0.5) * 100 + 100; // Slight curve
+        const finalY = offset * 180; // Increased spacing for larger cards
+        
+        const scale = 1 - Math.abs(offset)*0.05;
+        const opacity = 1 - Math.abs(offset)*0.3;
+        
+        // 3D Transform
+        el.style.transform = `
+            translate(${finalX}px, ${finalY}px) 
+            scale(${scale}) 
+            rotateX(${offset * -5}deg)
+            rotateY(-10deg)
+            translateZ(${-Math.abs(offset)*50}px)
+        `;
+        el.style.opacity = Math.max(0, opacity);
+        el.style.zIndex = 100 - Math.round(Math.abs(offset));
+    });
+}
+
+function previewTrack(id) {
+    if(currentTrackId === id && isPreviewing) return;
+    if(visualPhase !== 'RUNNING') return;
+    
+    // Stop previous
+    if(previewTimer) clearTimeout(previewTimer);
+    
+    // Stop all previous sounds
+    stopAllSounds();
+    
+    currentTrackId = id;
+    isPreviewing = true;
+    isPlaying = false;
+    beatCount = 0; // Reset loop
+    
+    // Update Info Panel
+    const t = TRACKS[id];
+    document.getElementById('info-title').innerText = t.name;
+    // Removed hardcoded color to allow CSS variable sync
+    // document.getElementById('info-title').style.color = t.color; 
+    document.getElementById('info-desc').innerHTML = t.desc;
+    document.getElementById('info-bpm').innerText = t.bpm + " BPM";
+    document.getElementById('info-panel').style.opacity = 1;
+    
+    // Use unified color system
+    // Check for start color (e.g. Neural starts Blue)
+    let startColor = t.color;
+    if(t.style === 'neural') startColor = '#0088ff';
+    updateThemeColor(startColor);
+    
+    // Highlight Card
+    document.querySelectorAll('.track-card').forEach(c => c.classList.remove('active'));
+    document.getElementById(`card-${id}`).classList.add('active');
+    
+    // Reset Particles
+    particles = [];
+    
+    // Audio
+    nextNoteTime = audioCtx.currentTime + 0.05; // Fast response
+}
+
+function resetSequencer() {
+    beatCount = 0;
+    // Important: Reset environment envelopes too
+    env = { kick: 0, bass: 0, mid: 0, high: 0 };
+}
+
+function playFullTrack(id) {
+    // 1. STOP PREVIEW INSTANTLY
+    isPreviewing = false;
+    isPlaying = false; // Don't start track yet!
+    if(previewTimer) clearTimeout(previewTimer);
+    
+    // Kill all current sounds (Quick Fade)
+    if(masterGain) {
+         masterGain.gain.cancelScheduledValues(audioCtx.currentTime);
+         masterGain.gain.setValueAtTime(masterGain.gain.value, audioCtx.currentTime);
+         masterGain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.1);
+    }
+
+    // Ensure all oscillators are stopped
+    stopAllSounds();
+
+    currentTrackId = id;
+    resetSequencer();
+    
+    // TRANSITION SCENE
+    visualPhase = 'TRANSITION_TO_GAME';
+    transitionStartFrame = frame;
+    
+    // 2. Hide Menu UI with "THE PLUNGE" TRANSITION
+    // Sync with visualPhase 'TRANSITION_TO_GAME'
+    
+    const info = document.getElementById('info-panel');
+    const menu = document.getElementById('menu-container');
+    const ui = document.getElementById('ui-layer');
+    
+    // Add 3D perspective to parent
+    ui.style.perspective = '1000px';
+    
+    // THE PLUNGE (2-Stage: Slight Jerk -> Fly Out)
+    
+    // We animate CONTENTS now, not the panels themselves, to keep backgrounds static
+    const infoContent = document.getElementById('info-content');
+    const menuContent = document.getElementById('menu-content');
+    
+    // STAGE 1: SLIGHT JERK TO CENTER (0.3s) - FASTER
+    // "Slightly jerk to center"
+    const moveStyle = 'transform 0.3s cubic-bezier(0.2, 0, 0.2, 1)'; 
+    infoContent.style.transition = moveStyle;
+    menuContent.style.transition = moveStyle;
+    
+    // Move slightly towards center
+    infoContent.style.transform = 'translateX(50px)'; 
+    menuContent.style.transform = 'translateX(-50px)';
+    
+    // STAGE 2: FLY OUT OPPOSITE (To Edges)
+    if(transitionTimer) clearTimeout(transitionTimer);
+    transitionTimer = setTimeout(() => {
+        const flyStyle = 'transform 0.4s cubic-bezier(0.7, 0, 0.2, 1), opacity 0.4s'; 
+        infoContent.style.transition = flyStyle;
+        menuContent.style.transition = flyStyle;
+        
+        // Fly Out Opposite Direction (Off Screen)
+        // AWAY from center
+        infoContent.style.transform = 'translateX(-100vw)';
+        menuContent.style.transform = 'translateX(100vw)';
+        
+        infoContent.style.opacity = '0';
+        menuContent.style.opacity = '0';
+    }, 300);
+    
+    // Ensure pointer events are off
+    ui.style.pointerEvents = 'none';
+    
+    // 3. Audio Swell / Filter Sweep
+    if(filterBus) {
+        filterBus.frequency.cancelScheduledValues(audioCtx.currentTime);
+        filterBus.frequency.setValueAtTime(200, audioCtx.currentTime); // Low
+        filterBus.frequency.exponentialRampToValueAtTime(20000, audioCtx.currentTime + 2.0); 
+    }
+}
+
+function resetUI() {
+    if(visualPhase === 'RUNNING') return; // Already in menu
+    
+    // Stop Game
+    isPlaying = false;
+    isPreviewing = false;
+    currentTrackId = -1;
+    
+    // Hide HUD
+    document.getElementById('hud').style.opacity = 0;
+    document.getElementById('hud-status').style.pointerEvents = "none";
+    
+    // Restore Menu
+    visualPhase = 'RUNNING';
+    
+    // RESTORE SLIDE IN FROM EDGES (User Request: Roll out from behind screen)
+    const infoContent = document.getElementById('info-content');
+    const menuContent = document.getElementById('menu-content');
+
+    // CLEAR PENDING TRANSITIONS (Fix Race Condition)
+    if(transitionTimer) {
+        clearTimeout(transitionTimer);
+        transitionTimer = null;
+    }
+
+    // 0. RESTORE AUDIO (Fix ESC Bug)
+    if(masterGain) {
+         masterGain.gain.cancelScheduledValues(audioCtx.currentTime);
+         masterGain.gain.setValueAtTime(0.5, audioCtx.currentTime);
+    }
+
+    // 1. INSTANTLY TELEPORT TO OFF-SCREEN EDGES
+    // Disable transition to jump instantly
+    infoContent.style.transition = 'none';
+    menuContent.style.transition = 'none';
+    
+    // Restore Transform Origins (Defaults)
+    infoContent.style.transformOrigin = ''; 
+    menuContent.style.transformOrigin = '';
+    
+    // Place them outside the screen
+    infoContent.style.transform = 'translateX(-100%)'; // Left Panel -> Far Left
+    menuContent.style.transform = 'translateX(100%)';  // Right Panel -> Far Right
+    
+    // Ensure they are invisible initially (optional, but good for cleanliness)
+    infoContent.style.opacity = '0';
+    menuContent.style.opacity = '0';
+    
+    // Force Reflow (flush CSS changes)
+    void infoContent.offsetWidth; 
+    
+    // 2. TRIGGER SLIDE IN ANIMATION
+    requestAnimationFrame(() => {
+        const restoreStyle = 'transform 1s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.5s';
+        infoContent.style.transition = restoreStyle;
+        menuContent.style.transition = restoreStyle;
+        
+        infoContent.style.transform = 'translateX(0)';
+        menuContent.style.transform = 'translateX(0)';
+        
+        infoContent.style.opacity = 1;
+        menuContent.style.opacity = 1;
+    });
+
+    document.getElementById('ui-layer').style.pointerEvents = 'auto';
+    
+    updateScroll(); // Restart loop
+}
+
+// FORCE HUD HIDDEN ON LOAD
+document.getElementById('hud').style.opacity = 0;
+
+</script>
+</body>
+</html>

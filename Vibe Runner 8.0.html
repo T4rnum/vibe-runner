@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>VIBE RUNNER 8.0 // SINGULARITY</title>
+    <style>
+        :root { 
+            --primary: #00f3ff; /* Cyan */
+            --secondary: #bc13fe; /* Neon Purple */
+            --bg: #050508; 
+            --font: 'Courier New', monospace;
+        }
+        body { margin: 0; overflow: hidden; background: var(--bg); font-family: var(--font); user-select: none; }
+        canvas { display: block; width: 100%; height: 100%; }
+
+        /* --- UI OVERLAY --- */
+        #ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; padding: 20px; box-sizing: border-box;
+            display: flex; flex-direction: column; justify-content: space-between;
+            color: white; z-index: 10;
+        }
+        
+        /* HUD Style */
+        .hud-box {
+            background: rgba(10, 10, 16, 0.7);
+            border: 1px solid rgba(255,255,255,0.1);
+            border-left: 2px solid var(--primary);
+            backdrop-filter: blur(4px);
+            padding: 10px 15px;
+            margin-bottom: 10px;
+            pointer-events: auto;
+            transition: all 0.2s;
+        }
+        .hud-box:hover { border-color: var(--secondary); box-shadow: 0 0 15px rgba(188, 19, 254, 0.2); }
+
+        h1 { margin: 0; font-size: 2rem; letter-spacing: 4px; text-shadow: 0 0 10px var(--primary); }
+        .label { font-size: 0.7rem; color: #888; letter-spacing: 1px; text-transform: uppercase; }
+        .value { font-size: 1.2rem; color: #fff; font-weight: bold; }
+
+        /* Spectrum Analyzer in UI */
+        #spectrum-viz {
+            width: 200px; height: 50px; background: rgba(0,0,0,0.5);
+            margin-top: 5px; border-bottom: 1px solid #333;
+        }
+
+        /* Track Selector */
+        .track-btn {
+            display: inline-block; padding: 5px 10px; margin-right: 5px;
+            border: 1px solid #444; font-size: 0.8rem; cursor: pointer; color: #aaa;
+            background: rgba(0,0,0,0.3); transition: 0.2s;
+        }
+        .track-btn.active { background: var(--primary); color: #000; border-color: var(--primary); box-shadow: 0 0 10px var(--primary); font-weight: bold; }
+        .track-btn:hover:not(.active) { border-color: #fff; color: #fff; }
+
+        /* INTRO SCREEN */
+        #overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: radial-gradient(circle, #1a1a24 0%, #000000 100%);
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            z-index: 100; transition: opacity 0.8s ease;
+        }
+        .big-btn {
+            background: transparent; border: 2px solid var(--primary); color: var(--primary);
+            padding: 20px 60px; font-size: 1.5rem; letter-spacing: 6px; cursor: pointer;
+            text-transform: uppercase; font-family: var(--font); position: relative; overflow: hidden;
+            transition: 0.3s;
+        }
+        .big-btn:hover { background: var(--primary); color: #000; box-shadow: 0 0 30px var(--primary); }
+        .big-btn::before {
+            content: ''; position: absolute; top: 0; left: -100%; width: 100%; height: 100%;
+            background: linear-gradient(90deg, transparent, rgba(255,255,255,0.4), transparent);
+            transition: 0.5s;
+        }
+        .big-btn:hover::before { left: 100%; transition: 0.5s; }
+
+        .hidden { opacity: 0; pointer-events: none; }
+        
+        #xy-control-hint {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            width: 20px; height: 20px; border: 1px dashed rgba(255,255,255,0.3);
+            pointer-events: none; opacity: 0; transition: opacity 0.5s;
+        }
+    </style>
+</head>
+<body>
+
+<div id="overlay">
+    <div style="font-size: 0.9rem; color: #666; margin-bottom: 10px; letter-spacing: 2px;">AUDIO VISUAL SYSTEM</div>
+    <h1 style="font-size: 4rem; margin-bottom: 20px; color:white;">VIBE RUNNER 8.0</h1>
+    <div style="color: var(--secondary); margin-bottom: 50px; letter-spacing: 8px;">SINGULARITY EDITION</div>
+    <button class="big-btn" id="start-btn">INITIALIZE</button>
+    <div style="margin-top: 30px; font-size: 0.7rem; color: #444;">
+        [MOUSE X: FILTER FREQ] • [MOUSE Y: RESONANCE] • [FFT: ACTIVE]
+    </div>
+</div>
+
+<div id="ui-layer">
+    <div style="display:flex; justify-content: space-between; align-items: flex-start;">
+        <div class="hud-box" style="width: 250px;">
+            <div class="label">SYSTEM STATUS</div>
+            <div class="value" id="status-txt" style="color: var(--primary);">ONLINE</div>
+            <canvas id="spectrum-viz"></canvas>
+            <div style="display:flex; justify-content: space-between; margin-top:5px;">
+                <span class="label">LOW</span>
+                <span class="label">MID</span>
+                <span class="label">HIGH</span>
+            </div>
+        </div>
+        
+        <div class="hud-box" style="text-align: right;">
+            <div class="label">EFFECTS PROCESSOR</div>
+            <div class="value" id="fx-readout">CUTOFF: 20kHz</div>
+            <div class="label" style="margin-top:5px;">RES: <span id="res-readout">0%</span></div>
+        </div>
+    </div>
+
+    <div style="display:flex; justify-content: center;">
+        <div class="hud-box" style="display:flex; gap:10px;">
+            <div id="track-list"></div>
+        </div>
+    </div>
+</div>
+
+<div id="xy-control-hint"></div>
+<canvas id="main-canvas"></canvas>
+
+<script>
+/**
+ * VIBE RUNNER 8.0 // SINGULARITY
+ * * New Features:
+ * 1. Real-time FFT Analysis (Visuals react to actual audio data, not just BPM).
+ * 2. XY Pad Interaction (Mouse controls Lowpass Filter & Resonance).
+ * 3. Particle Physics utilizing Polar Coordinates.
+ * 4. "Cyber-Grid" pseudo-3D engine.
+ */
+
+// --- CONFIG ---
+const canvas = document.getElementById('main-canvas');
+const ctx = canvas.getContext('2d', { alpha: false }); // High perf
+let width, height, cx, cy;
+let mouse = { x: 0.5, y: 0.5 }; // Normalized 0.0 - 1.0
+
+// --- STATE ---
+let isRunning = false;
+let frame = 0;
+let currentTrackIdx = 0;
+let audioAnalysis = { bass: 0, mid: 0, high: 0, raw: [] };
+
+// --- AUDIO ENGINE ---
+let actx, master, analyzer, filterXY, compressor;
+let nextNoteTime = 0;
+let beatCount = 0;
+let uiSpectrumCtx = document.getElementById('spectrum-viz').getContext('2d');
+
+const TRACKS = [
+    { name: "EVENT HORIZON", bpm: 128, color: '#00f3ff', mode: 'blackhole', bass: 'sawtooth' },
+    { name: "QUANTUM FLUX", bpm: 140, color: '#bc13fe', mode: 'flux', bass: 'square' },
+    { name: "HYPER GRID", bpm: 110, color: '#ff0055', mode: 'grid', bass: 'sine' }
+];
+
+function resize() {
+    width = canvas.width = window.innerWidth;
+    height = canvas.height = window.innerHeight;
+    cx = width / 2; cy = height / 2;
+    document.getElementById('spectrum-viz').width = 200;
+    document.getElementById('spectrum-viz').height = 50;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// --- INPUT ---
+window.addEventListener('mousemove', e => {
+    mouse.x = e.clientX / width;
+    mouse.y = e.clientY / height;
+    updateFilterXY();
+});
+
+// --- AUDIO SYSTEM ---
+
+function initAudio() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    actx = new AC();
+    
+    // 1. Master Chain
+    master = actx.createGain(); master.gain.value = 0.6;
+    compressor = actx.createDynamicsCompressor();
+    analyzer = actx.createAnalyser();
+    analyzer.fftSize = 256; // Fast analysis
+    
+    // 2. Interactive Filter (XY Pad)
+    filterXY = actx.createBiquadFilter();
+    filterXY.type = 'lowpass';
+    filterXY.frequency.value = 20000;
+    filterXY.Q.value = 1;
+
+    // Routing: Sources -> FilterXY -> Master -> Compressor -> Analyzer -> Out
+    filterXY.connect(master);
+    master.connect(compressor);
+    compressor.connect(analyzer);
+    analyzer.connect(actx.destination);
+
+    audioAnalysis.raw = new Uint8Array(analyzer.frequencyBinCount);
+    
+    nextNoteTime = actx.currentTime + 0.1;
+    scheduler();
+}
+
+function updateFilterXY() {
+    if(!filterXY) return;
+    // Map Mouse X (0-1) to Frequency (100Hz - 10000Hz Logarithmic)
+    const minFreq = Math.log(100);
+    const maxFreq = Math.log(12000);
+    const freq = Math.exp(minFreq + (maxFreq - minFreq) * mouse.x);
+    
+    // Map Mouse Y (0-1) to Resonance (0 - 15)
+    // Invert Y so up is higher resonance
+    const res = (1.0 - mouse.y) * 15;
+
+    // Smooth transition
+    filterXY.frequency.setTargetAtTime(freq, actx.currentTime, 0.1);
+    filterXY.Q.setTargetAtTime(res, actx.currentTime, 0.1);
+
+    // Update UI
+    document.getElementById('fx-readout').innerText = `FREQ: ${Math.round(freq)}Hz`;
+    document.getElementById('res-readout').innerText = `${res.toFixed(1)}`;
+}
+
+// --- SYNTHESIS INSTRUMENTS ---
+
+function playKick(t) {
+    const osc = actx.createOscillator();
+    const g = actx.createGain();
+    osc.frequency.setValueAtTime(150, t);
+    osc.frequency.exponentialRampToValueAtTime(0.01, t + 0.5);
+    g.gain.setValueAtTime(1, t);
+    g.gain.exponentialRampToValueAtTime(0.01, t + 0.5);
+    osc.connect(g); g.connect(filterXY);
+    osc.start(t); osc.stop(t + 0.6);
+}
+
+function playSnare(t) {
+    const noise = actx.createBufferSource();
+    const buf = actx.createBuffer(1, actx.sampleRate * 0.2, actx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1);
+    noise.buffer = buf;
+
+    const filt = actx.createBiquadFilter();
+    filt.type = 'highpass'; filt.frequency.value = 1000;
+    
+    const g = actx.createGain();
+    g.gain.setValueAtTime(0.5, t);
+    g.gain.exponentialRampToValueAtTime(0.01, t + 0.15);
+    
+    noise.connect(filt); filt.connect(g); g.connect(filterXY);
+    noise.start(t);
+}
+
+function playBass(t, freq, dur) {
+    const osc = actx.createOscillator();
+    osc.type = TRACKS[currentTrackIdx].bass || 'sawtooth';
+    osc.frequency.setValueAtTime(freq, t);
+    
+    // Slight detune for thickness
+    const osc2 = actx.createOscillator();
+    osc2.type = osc.type;
+    osc2.frequency.setValueAtTime(freq * 0.99, t);
+
+    const g = actx.createGain();
+    g.gain.setValueAtTime(0.3, t);
+    g.gain.setTargetAtTime(0, t, dur/4);
+
+    const f = actx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(freq * 4, t);
+    f.frequency.exponentialRampToValueAtTime(freq, t + 0.2);
+
+    osc.connect(f); osc2.connect(f);
+    f.connect(g); g.connect(filterXY);
+    
+    osc.start(t); osc2.start(t);
+    osc.stop(t + dur); osc2.stop(t + dur);
+}
+
+function playArp(t, freq) {
+    const osc = actx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, t);
+    
+    const g = actx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.1, t+0.05);
+    g.gain.exponentialRampToValueAtTime(0.001, t+0.3);
+
+    // Pan (Stereo width)
+    const pan = actx.createStereoPanner();
+    pan.pan.value = Math.sin(t * 10); // Auto-pan
+
+    osc.connect(g); g.connect(pan); pan.connect(filterXY);
+    osc.start(t); osc.stop(t + 0.4);
+}
+
+// --- SEQUENCER ---
+
+function scheduler() {
+    const trk = TRACKS[currentTrackIdx];
+    const secondsPerBeat = 60.0 / trk.bpm / 4; // 16th notes
+
+    while (nextNoteTime < actx.currentTime + 0.1) {
+        runSequencerStep(beatCount, nextNoteTime);
+        nextNoteTime += secondsPerBeat;
+        beatCount++;
+    }
+    if (isRunning) requestAnimationFrame(scheduler);
+}
+
+function runSequencerStep(step, time) {
+    const trk = TRACKS[currentTrackIdx];
+    const beat16 = step % 16;
+    
+    // Kick
+    if (beat16 % 4 === 0) playKick(time);
+    
+    // Snare
+    if (beat16 % 8 === 4) playSnare(time);
+    
+    // Bass line (Key of F#)
+    const root = 46.25; // F#1
+    if (beat16 === 0) playBass(time, root, 0.4);
+    if (beat16 === 2) playBass(time, root, 0.4);
+    if (beat16 === 8) playBass(time, root * 1.5, 0.4); // Fifth
+    if (beat16 === 10) playBass(time, root * 1.5, 0.4);
+
+    // Arpeggios (Generative)
+    if (step % 2 === 0 && Math.random() > 0.3) {
+        const scales = [185, 220, 277, 329, 370]; // F# minor pentatonic
+        const note = scales[Math.floor(Math.random() * scales.length)];
+        playArp(time, note * (Math.random() > 0.8 ? 2 : 1));
+    }
+}
+
+// --- VISUAL ENGINE 8.0 ---
+
+let particles = [];
+// Init particles
+for(let i=0; i<300; i++) {
+    particles.push({
+        r: Math.random() * width, // radius from center
+        theta: Math.random() * Math.PI * 2, // angle
+        size: Math.random() * 2 + 1,
+        speed: Math.random() * 0.02 + 0.005,
+        color: Math.random() > 0.5 ? '#fff' : TRACKS[0].color,
+        z: Math.random() * 1000 // depth for grid
+    });
+}
+
+function analyzeAudio() {
+    analyzer.getByteFrequencyData(audioAnalysis.raw);
+    
+    // Separate bands roughly
+    let b = 0, m = 0, h = 0;
+    for(let i=0; i<10; i++) b += audioAnalysis.raw[i];
+    for(let i=10; i<50; i++) m += audioAnalysis.raw[i];
+    for(let i=50; i<128; i++) h += audioAnalysis.raw[i];
+    
+    audioAnalysis.bass = b / (10 * 255); // 0.0 - 1.0
+    audioAnalysis.mid = m / (40 * 255);
+    audioAnalysis.high = h / (78 * 255);
+
+    // Draw Spectrum in UI
+    uiSpectrumCtx.clearRect(0, 0, 200, 50);
+    uiSpectrumCtx.fillStyle = TRACKS[currentTrackIdx].color;
+    const barW = 200 / 30;
+    for(let i=0; i<30; i++) {
+        const val = audioAnalysis.raw[i*2] / 255;
+        const barH = val * 50;
+        uiSpectrumCtx.fillRect(i * barW, 50 - barH, barW - 1, barH);
+    }
+}
+
+// VISUAL MODE 1: BLACK HOLE (Event Horizon)
+function drawBlackHole() {
+    ctx.fillStyle = 'rgba(0, 0, 5, 0.2)'; 
+    ctx.fillRect(0, 0, width, height);
+    
+    const bassKick = audioAnalysis.bass * 100; // Radius expansion on kick
+    const centerColor = TRACKS[currentTrackIdx].color;
+
+    // Draw Event Horizon
+    ctx.beginPath();
+    ctx.arc(cx, cy, 50 + bassKick, 0, Math.PI * 2);
+    ctx.fillStyle = '#000';
+    ctx.fill();
+    ctx.strokeStyle = centerColor;
+    ctx.lineWidth = 2 + audioAnalysis.high * 10;
+    ctx.stroke();
+
+    // Accretion Disk
+    particles.forEach(p => {
+        p.theta += p.speed + (audioAnalysis.bass * 0.1); // Spin faster on bass
+        p.r -= 1 + (audioAnalysis.mid * 5); // Suck into hole
+        
+        if (p.r < 50) p.r = Math.max(width, height) * 0.8; // Respawn
+
+        const x = cx + Math.cos(p.theta) * p.r;
+        const y = cy + Math.sin(p.theta) * (p.r * 0.4); // Elliptical perspective
+
+        const alpha = Math.min(1, (p.r / 300));
+        ctx.fillStyle = p.color;
+        ctx.globalAlpha = alpha;
+        ctx.beginPath();
+        ctx.arc(x, y, p.size + audioAnalysis.high*2, 0, Math.PI*2);
+        ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+}
+
+// VISUAL MODE 2: QUANTUM FLUX (Connections)
+function drawFlux() {
+    ctx.fillStyle = 'rgba(10, 0, 20, 0.3)';
+    ctx.fillRect(0, 0, width, height);
+    
+    const maxDist = 150 + audioAnalysis.bass * 200;
+    const themeColor = TRACKS[currentTrackIdx].color;
+
+    particles.forEach((p, i) => {
+        // Move like gas
+        p.r += Math.sin(frame * 0.01 + i) * 2;
+        const x = cx + Math.cos(p.theta * 5) * (p.r * 0.8);
+        const y = cy + Math.sin(p.theta * 3 + frame*0.01) * (height/2);
+
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(x, y, 2, 2);
+
+        // Connections
+        particles.forEach((p2, j) => {
+            if (i === j) return;
+            // Simplified collision check for performance
+            if (Math.abs(i - j) < 5) { // Check neighbors in array only
+                const x2 = cx + Math.cos(p2.theta * 5) * (p2.r * 0.8);
+                const y2 = cy + Math.sin(p2.theta * 3 + frame*0.01) * (height/2);
+                
+                const dist = Math.hypot(x - x2, y - y2);
+                if (dist < maxDist) {
+                    ctx.beginPath();
+                    ctx.strokeStyle = themeColor;
+                    ctx.globalAlpha = 1 - (dist / maxDist);
+                    ctx.lineWidth = 1;
+                    ctx.moveTo(x, y);
+                    ctx.lineTo(x2, y2);
+                    ctx.stroke();
+                }
+            }
+        });
+    });
+    ctx.globalAlpha = 1;
+}
+
+// VISUAL MODE 3: HYPER GRID (Synthwave 3D)
+function drawGrid() {
+    ctx.fillStyle = '#050010';
+    ctx.fillRect(0, 0, width, height);
+
+    const fov = 300;
+    const speed = 10 + audioAnalysis.bass * 50;
+    const color = TRACKS[currentTrackIdx].color;
+
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
+    ctx.shadowBlur = 10;
+    ctx.shadowColor = color;
+
+    // Horizon line
+    const horizon = cy - 50;
+
+    // Floor particles
+    particles.forEach(p => {
+        p.z -= speed;
+        if (p.z < 1) p.z = 1000;
+
+        // 3D Projection
+        const scale = fov / (fov + p.z);
+        const x2d = (Math.cos(p.theta) * width) * scale + cx;
+        const y2d = ((p.r % (height/2)) + 200) * scale + horizon;
+
+        if (y2d > height) return;
+
+        const size = Math.max(0, p.size * scale * 5);
+        ctx.fillStyle = (p.z > 800) ? 'transparent' : color;
+        ctx.globalAlpha = 1 - (p.z / 1000);
+        ctx.fillRect(x2d, y2d, size * (1 + audioAnalysis.mid), size);
+    });
+
+    // Sun
+    ctx.beginPath();
+    ctx.arc(cx, horizon - 50, 60 + audioAnalysis.bass*20, 0, Math.PI * 2);
+    const grad = ctx.createLinearGradient(cx, horizon-150, cx, horizon);
+    grad.addColorStop(0, color);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = 1;
+}
+
+
+function animate() {
+    if (!isRunning) return;
+    requestAnimationFrame(animate);
+    frame++;
+
+    analyzeAudio();
+
+    const mode = TRACKS[currentTrackIdx].mode;
+    
+    // Glitch effect on heavy beats
+    if (audioAnalysis.bass > 0.8 && Math.random() > 0.7) {
+        ctx.save();
+        ctx.translate(Math.random()*10 - 5, Math.random()*10 - 5);
+    }
+
+    if (mode === 'blackhole') drawBlackHole();
+    else if (mode === 'flux') drawFlux();
+    else if (mode === 'grid') drawGrid();
+
+    if (audioAnalysis.bass > 0.8 && Math.random() > 0.7) {
+        ctx.restore();
+    }
+}
+
+// --- INITIALIZATION ---
+
+function setupUI() {
+    const list = document.getElementById('track-list');
+    TRACKS.forEach((t, i) => {
+        const b = document.createElement('div');
+        b.className = 'track-btn';
+        if(i===0) b.classList.add('active');
+        b.innerText = t.name;
+        b.onclick = () => switchTrack(i);
+        list.appendChild(b);
+    });
+}
+
+function switchTrack(i) {
+    currentTrackIdx = i;
+    document.querySelectorAll('.track-btn').forEach((b, idx) => {
+        b.classList.toggle('active', idx === i);
+    });
+    
+    const root = document.documentElement;
+    root.style.setProperty('--primary', TRACKS[i].color);
+    
+    // Reset visuals slightly
+    particles.forEach(p => {
+        p.color = Math.random() > 0.5 ? '#fff' : TRACKS[i].color;
+    });
+}
+
+document.getElementById('start-btn').addEventListener('click', () => {
+    isRunning = true;
+    document.getElementById('overlay').classList.add('hidden');
+    document.getElementById('xy-control-hint').style.opacity = 0.5;
+    
+    // Init systems
+    initAudio();
+    setupUI();
+    animate();
+});
+
+</script>
+</body>
+</html>

@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>AV FLOW EXPERIENCE</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; cursor: none; }
+        canvas { display: block; width: 100%; height: 100%; }
+        #overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            background: rgba(0,0,0,0.8); color: white; font-family: monospace; z-index: 10;
+            transition: opacity 1s;
+        }
+        h1 { font-size: 3rem; letter-spacing: 10px; text-transform: uppercase; margin-bottom: 20px; }
+        p { font-size: 1.2rem; opacity: 0.7; }
+        .hidden { opacity: 0; pointer-events: none; }
+        #track-info {
+            position: absolute; bottom: 30px; left: 30px; color: white; font-family: monospace;
+            text-transform: uppercase; letter-spacing: 2px; text-shadow: 0 0 10px black;
+            transition: opacity 0.5s; opacity: 0;
+        }
+    </style>
+</head>
+<body>
+
+<div id="overlay">
+    <h1>AV EXPERIENCE</h1>
+    <p>Надень наушники.</p>
+    <p>Кликни anywhere, чтобы начать.</p>
+</div>
+
+<div id="track-info">TRACK: INIT</div>
+<canvas id="canvas"></canvas>
+
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const overlay = document.getElementById('overlay');
+const trackInfo = document.getElementById('track-info');
+
+let width, height, cx, cy;
+let isRunning = false;
+let frame = 0;
+let audioCtx, masterGain;
+
+// Реактивность на звук
+let kickEnvelope = 0;
+let bassEnvelope = 0;
+let highEnvelope = 0;
+
+function resize() {
+    width = canvas.width = window.innerWidth;
+    height = canvas.height = window.innerHeight;
+    cx = width / 2;
+    cy = height / 2;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ================= AUDIO ENGINE =================
+// Более сложный синтез для глубокого звука
+
+function initAudio() {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    masterGain = audioCtx.createGain();
+    masterGain.gain.value = 0.5;
+    masterGain.connect(audioCtx.destination);
+    setupSequencer();
+}
+
+// Мощный кик (бочка)
+function playKick(freq, decay, punch) {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(30, audioCtx.currentTime + decay);
+    gain.gain.setValueAtTime(punch, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + decay);
+    osc.connect(gain);
+    gain.connect(masterGain);
+    osc.start();
+    osc.stop(audioCtx.currentTime + decay);
+    kickEnvelope = 1.0; // Для визуала
+}
+
+// Глубокий бас
+function playBassTone(freq, duration, type='sawtooth') {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    const filter = audioCtx.createBiquadFilter();
+    
+    osc.type = type;
+    osc.frequency.value = freq;
+    
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(freq * 1.5, audioCtx.currentTime);
+    filter.Q.value = 5;
+
+    gain.gain.setValueAtTime(0, audioCtx.currentTime);
+    gain.gain.linearRampToValueAtTime(0.4, audioCtx.currentTime + 0.1);
+    gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + duration);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(masterGain);
+    osc.start();
+    osc.stop(audioCtx.currentTime + duration + 0.1);
+    bassEnvelope = 1.0;
+}
+
+// Атмосферный пэд/нойз
+function playPadNote(freq, duration, volume=0.1) {
+    const osc1 = audioCtx.createOscillator();
+    const osc2 = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc1.type = 'sine'; osc2.type = 'triangle';
+    osc1.frequency.value = freq;
+    osc2.frequency.value = freq * 1.01; // Detune
+    
+    gain.gain.setValueAtTime(0, audioCtx.currentTime);
+    gain.gain.linearRampToValueAtTime(volume, audioCtx.currentTime + duration/2);
+    gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + duration);
+
+    osc1.connect(gain); osc2.connect(gain);
+    gain.connect(masterGain);
+    osc1.start(); osc2.start();
+    osc1.stop(audioCtx.currentTime + duration);
+    highEnvelope = 1.0;
+}
+
+
+// ================= TRACKS & SEQUENCER =================
+const TRACKS = {
+    1: {
+        name: "RETRO DRIVE",
+        bpm: 90,
+        palette: ['#FF00CC', '#3300FF', '#00FFFF'],
+        visualizer: 'retro',
+        sequence: (beat) => {
+            if (beat % 4 === 0) playKick(100, 0.8, 1);
+            if (beat % 8 === 4) playPadNote(800, 0.2, 0.2); // Snare-ish
+            if (beat % 16 === 0) playBassTone(55, 3, 'sawtooth'); // Deep A
+            if (beat % 16 === 8) playBassTone(65, 3, 'sawtooth'); // C
+        }
+    },
+    2: {
+        name: "SYSTEM SHOCK",
+        bpm: 135,
+        palette: ['#FF0000', '#FFFFFF', '#000000'],
+        visualizer: 'glitch',
+        sequence: (beat) => {
+             if (beat % 2 === 0) playKick(150, 0.3, 1.2); // Hard kick
+             if (beat % 4 === 2) playPadNote(2000, 0.05, 0.3); // Hi-hat tick
+             if (beat % 8 === 0) playBassTone(40, 0.4, 'square');
+             if (beat % 8 === 4) playBassTone(45, 0.4, 'square');
+             if (beat % 32 === 30) playPadNote(50, 1.5, 0.5); // Sub drop
+        }
+    },
+    3: {
+        name: "DEEP ETHER",
+        bpm: 60,
+        palette: ['#00FF99', '#0066FF', '#FFFFFF'],
+        visualizer: 'ambient',
+        sequence: (beat) => {
+            if (beat % 8 === 0) playKick(60, 1.5, 0.6); // Soft kick
+            if (beat % 16 === 0) playPadNote(220, 6, 0.15);
+            if (beat % 16 === 8) playPadNote(164, 6, 0.15);
+            if (Math.random() > 0.8) playPadNote(880 + Math.random()*1000, 1, 0.05); // Sparkles
+        }
+    }
+};
+
+let currentTrackId = 1;
+let track = TRACKS[currentTrackId];
+let sequencerInterval;
+let beatCount = 0;
+
+function setupSequencer() {
+    if (sequencerInterval) clearInterval(sequencerInterval);
+    beatCount = 0;
+    const stepTime = (60 / track.bpm) * 1000 / 4; // 16th notes
+    sequencerInterval = setInterval(() => {
+        track.sequence(beatCount);
+        beatCount++;
+    }, stepTime);
+    
+    trackInfo.innerText = `[${currentTrackId}] ${track.name} // ${track.bpm} BPM`;
+    trackInfo.style.opacity = 1;
+    setTimeout(() => { trackInfo.style.opacity = 0.5; }, 3000);
+}
+
+function switchTrack(id) {
+    if (!TRACKS[id]) return;
+    currentTrackId = id;
+    track = TRACKS[id];
+    // Сброс визуала
+    particles = [];
+    gridOffset = 0;
+    setupSequencer();
+}
+
+// ================= VISUALIZERS =================
+
+// Общие эффекты
+function fadeScreen(alpha) {
+    ctx.fillStyle = `rgba(0,0,0,${alpha})`;
+    ctx.fillRect(0,0,width,height);
+}
+
+function applyGlitch(intensity) {
+    if (Math.random() > intensity) return;
+    const imgData = ctx.getImageData(0,0,width,height);
+    const data = imgData.data;
+    const offset = Math.floor(Math.random() * 20 * intensity);
+    for (let i = 0; i < data.length; i += 4) {
+        data[i] = data[i + offset * 4] || data[i]; // Red shift
+    }
+    ctx.putImageData(imgData, 0, 0);
+}
+
+// --- VISUALIZER 1: RETRO GRID ---
+let gridOffset = 0;
+function renderRetro() {
+    fadeScreen(0.1 + kickEnvelope * 0.1);
+    ctx.lineWidth = 2;
+    const mainColor = track.palette[0];
+    const secColor = track.palette[1];
+    
+    gridOffset = (gridOffset + 2 + kickEnvelope*5) % 100;
+    const horizon = cy + 50;
+
+    ctx.save();
+    // Sun
+    const sunSize = 100 + bassEnvelope * 50;
+    const gradient = ctx.createRadialGradient(cx, horizon-100, 0, cx, horizon-100, sunSize);
+    gradient.addColorStop(0, track.palette[2]);
+    gradient.addColorStop(1, 'transparent');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(cx - sunSize, horizon - 200, sunSize*2, sunSize*2);
+
+    // Grid Perspective
+    ctx.strokeStyle = mainColor;
+    ctx.shadowBlur = 20 + kickEnvelope * 30;
+    ctx.shadowColor = mainColor;
+    ctx.beginPath();
+    // Vertical lines converging
+    for (let i = -width; i < width*2; i += 150) {
+        ctx.moveTo(i, height);
+        ctx.lineTo(cx + (i-cx)*0.1, horizon);
+    }
+    // Horizontal lines moving
+    for (let i = 0; i < height - horizon; i += 40) {
+        let y = horizon + i + gridOffset;
+        if (y > height) y -= (height-horizon);
+        const perspective = (y - horizon) / (height - horizon);
+        ctx.moveTo(0, y);
+        ctx.lineTo(width, y);
+    }
+    ctx.stroke();
+    ctx.restore();
+}
+
+// --- VISUALIZER 2: GLITCH SYSTEM ---
+let noiseSeed = 0;
+function renderGlitch() {
+    fadeScreen(0.2);
+    noiseSeed += 0.1;
+    
+    // Invert on heavy kicks
+    if (kickEnvelope > 0.8) {
+        ctx.fillStyle = 'white';
+        ctx.fillRect(0,0,width,height);
+        ctx.globalCompositeOperation = 'difference';
+    }
+
+    ctx.strokeStyle = track.palette[0];
+    ctx.fillStyle = track.palette[0];
+    ctx.shadowBlur = 0;
+    
+    // Random geometric noise
+    const spikes = 10 + bassEnvelope * 50;
+    ctx.beginPath();
+    for(let i=0; i<spikes; i++) {
+        const x = Math.random() * width;
+        const y = Math.random() * height;
+        const s = Math.random() * 50 * kickEnvelope;
+        ctx.rect(x, y, s, s/4);
+    }
+    ctx.fill();
+
+    // Central pulsating element
+    const centerSize = 100 + bassEnvelope * 200;
+    ctx.strokeStyle = track.palette[1];
+    ctx.lineWidth = 5 * kickEnvelope;
+    ctx.beginPath();
+    ctx.arc(cx, cy, centerSize, 0, Math.PI*2);
+    ctx.stroke();
+
+    // Scanlines
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    for(let i=0; i<height; i+=4) {
+        ctx.fillRect(0, i, width, 2);
+    }
+    
+    ctx.globalCompositeOperation = 'source-over';
+    applyGlitch(bassEnvelope * 0.5);
+}
+
+// --- VISUALIZER 3: AMBIENT PARTICLES ---
+let particles = [];
+function renderAmbient() {
+    fadeScreen(0.05); // Long trails
+    ctx.globalCompositeOperation = 'lighter';
+
+    if (particles.length < 100) {
+        particles.push({
+            x: Math.random()*width, y: Math.random()*height,
+            vx: (Math.random()-0.5)*0.5, vy: (Math.random()-0.5)*0.5,
+            size: Math.random()*3, color: track.palette[Math.floor(Math.random()*3)]
+        });
+    }
+
+    // Kick Ripple
+    if (kickEnvelope > 0.9) {
+        ctx.strokeStyle = track.palette[0];
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, frame%200 * 5, 0, Math.PI*2);
+        ctx.stroke();
+    }
+
+    particles.forEach(p => {
+        p.x += p.vx * (1 + bassEnvelope*2);
+        p.y += p.vy * (1 + bassEnvelope*2);
+        if(p.x > width) p.x = 0; if(p.x < 0) p.x = width;
+        if(p.y > height) p.y = 0; if(p.y < 0) p.y = height;
+
+        // Draw particle
+        const currentSize = p.size * (1 + highEnvelope*2);
+        ctx.fillStyle = p.color;
+        ctx.shadowBlur = 30;
+        ctx.shadowColor = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, currentSize, 0, Math.PI*2);
+        ctx.fill();
+
+        // Connect nearby
+        particles.forEach(p2 => {
+            const dx = p.x - p2.x;
+            const dy = p.y - p2.y;
+            const dist = Math.sqrt(dx*dx + dy*dy);
+            if (dist < 100) {
+                ctx.strokeStyle = p.color;
+                ctx.lineWidth = (1 - dist/100) * bassEnvelope;
+                ctx.beginPath();
+                ctx.moveTo(p.x, p.y);
+                ctx.lineTo(p2.x, p2.y);
+                ctx.stroke();
+            }
+        });
+    });
+    ctx.globalCompositeOperation = 'source-over';
+}
+
+
+// ================= MAIN LOOP =================
+function animate() {
+    if (!isRunning) return;
+    frame++;
+    
+    // Decay envelopes
+    kickEnvelope *= 0.9;
+    bassEnvelope *= 0.95;
+    highEnvelope *= 0.92;
+
+    switch(track.visualizer) {
+        case 'retro': renderRetro(); break;
+        case 'glitch': renderGlitch(); break;
+        case 'ambient': renderAmbient(); break;
+    }
+
+    requestAnimationFrame(animate);
+}
+
+// ================= CONTROLS =================
+document.addEventListener('click', () => {
+    if (!isRunning) {
+        isRunning = true;
+        overlay.classList.add('hidden');
+        initAudio();
+        setupSequencer();
+        animate();
+    }
+});
+
+document.addEventListener('keydown', (e) => {
+    if (e.key === '1') switchTrack(1);
+    if (e.key === '2') switchTrack(2);
+    if (e.key === '3') switchTrack(3);
+});
+</script>
+</body>
+</html>
